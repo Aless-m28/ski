@@ -22,7 +22,16 @@
           <div class="hud-chip" id="hud-snow">Neige : —</div>
           <div class="hud-chip" id="hud-cam">Caméra : 3e personne</div>
           <div class="hud-chip" id="hud-state">En ski</div>
+          <div class="hud-chip" id="hud-equip">Équipement : —</div>
         </div>
+
+        <div class="hud-activity hidden" id="hud-activity">
+          <div class="act-name" id="act-name">—</div>
+          <div class="act-progress" id="act-progress">—</div>
+          <div class="act-info" id="act-info">—</div>
+        </div>
+
+        <div class="hud-disc" id="hud-disc"></div>
         <div class="hud-speed">
           <div class="hud-speed-value"><span id="hud-speed">0</span><small>km/h</small></div>
           <div class="hud-speed-bar"><div id="hud-speed-fill"></div></div>
@@ -30,6 +39,7 @@
         </div>
         <div class="hud-hint" id="hud-hint"></div>
         <div class="hud-help">
+          <span><b>1-6</b> discipline</span>
           <span><b>ZQSD/WASD</b> diriger</span>
           <span><b>Souris</b> caméra</span>
           <span><b>Espace</b> saut</span>
@@ -72,6 +82,12 @@
       <div id="menu" class="overlay hidden">
         <div class="card menu-card">
           <h2>Menu</h2>
+          <div class="tabs" id="menu-tabs">
+            <button type="button" data-tab="settings" class="active">Réglages</button>
+            <button type="button" data-tab="equipment">Équipement</button>
+            <button type="button" data-tab="activities">Activités</button>
+          </div>
+          <div class="tab-panel" id="tab-settings">
           <div class="menu-grid">
             <section>
               <h3>Caméra</h3>
@@ -104,6 +120,7 @@
                 <tr><td>Maj</td><td>Position aérodynamique</td></tr>
                 <tr><td>Ctrl / X</td><td>Freinage chasse-neige</td></tr>
                 <tr><td>Espace</td><td>Saut</td></tr>
+                <tr><td>1 à 6</td><td>Changer de discipline (ski, snowboard, wingsuit, parapente, luge, snowmobile)</td></tr>
                 <tr><td>R</td><td>Se relever</td></tr>
                 <tr><td>C</td><td>Vue caméra</td></tr>
                 <tr><td>E</td><td>Interaction (refuges)</td></tr>
@@ -111,6 +128,22 @@
                 <tr><td>Tab</td><td>Menu / pause</td></tr>
               </table>
             </section>
+            <section class="span-2">
+              <h3>Raccourcis des disciplines</h3>
+              <div class="key-rows" id="menu-keys"></div>
+              <p class="muted small">Cliquez sur « Modifier » puis appuyez sur la nouvelle touche.</p>
+            </section>
+          </div>
+          </div>
+
+          <div class="tab-panel hidden" id="tab-equipment">
+            <p class="muted" id="equip-credits">Crédits : 0</p>
+            <div class="equip-grid" id="equip-grid"></div>
+          </div>
+
+          <div class="tab-panel hidden" id="tab-activities">
+            <p class="muted" id="act-credits">Crédits : 0 — records locaux enregistrés sur cet appareil.</p>
+            <div class="act-list" id="act-list"></div>
           </div>
         </div>
       </div>
