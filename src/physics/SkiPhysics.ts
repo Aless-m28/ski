@@ -156,6 +156,8 @@ const nxt: Vec3 = { x: 0, y: 0, z: 1 };
 export class SkiPhysics {
   /** Sonde de collision optionnelle (obstacles). */
   probe: CollisionProbe | null;
+  /** Statistiques de l'equipement : [vitesse, carving, stabilite] 0..1. 0.5 = neutre. */
+  stats: [number, number, number] = [0.5, 0.5, 0.5];
 
   constructor(
     public terrain: TerrainLike,
@@ -329,7 +331,9 @@ export class SkiPhysics {
         // Reception : seule une vitesse d'impact excessive, ou un atterrissage
         // franchement de travers (skis perpendiculaires a la trajectoire), fait chuter.
         const heavy =
-          impact > PHYS.crashImpactSpeed || (yawErr > 1.2 && impact > 8.0) || (yawErr > 1.45 && impact > 5.0);
+          impact > PHYS.crashImpactSpeed * (0.9 + 0.2 * this.stats[2]) ||
+          (yawErr > 1.2 && impact > 8.0) ||
+          (yawErr > 1.45 && impact > 5.0);
         s.pos.y = gh;
         if (heavy) {
           this.crash(s, 'Réception ratée', steerIn >= 0 ? 2.4 : -2.4);
@@ -405,8 +409,9 @@ export class SkiPhysics {
         vf += 1.8 * (1 - speed / 5) * dt;
       }
 
-      // 3. Resistance de l'air : a = -k * |v| * v.
-      const kDrag = input.brake ? PHYS.dragBrake : input.tuck ? PHYS.dragTuck : PHYS.dragBase;
+      // 3. Resistance de l'air : a = -k * |v| * v. (stat vitesse : moins de trainee)
+      const kDragStat = 1.15 - 0.3 * this.stats[0];
+      const kDrag = (input.brake ? PHYS.dragBrake : input.tuck ? PHYS.dragTuck : PHYS.dragBase) * kDragStat;
       const dragK = 1 - kDrag * speed * dt;
       vf *= dragK;
       vl *= dragK;
@@ -415,7 +420,7 @@ export class SkiPhysics {
       let gripMul = PHYS.flatGrip + (1 - PHYS.flatGrip) * Math.abs(s.edge);
       if (input.drift) gripMul *= PHYS.driftGrip;
       if (input.brake) gripMul *= PHYS.brakeGrip;
-      const gripAccel = props.edgeGrip * g * ny * gripMul;
+      const gripAccel = props.edgeGrip * g * ny * gripMul * (0.85 + 0.3 * this.stats[1]);
       vl -= clamp(vl, -gripAccel * dt, gripAccel * dt);
 
       // 5. Frottement de la neige sur les skis.
