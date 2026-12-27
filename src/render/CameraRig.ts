@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { SkiState } from '../physics/SkiPhysics';
+import type { RigState } from '../disciplines/types';
 import type { TerrainLike } from '../physics/Terrain';
 import type { CameraMode } from '../core/Settings';
 import { clamp, damp, wrapAngle } from '../world/Random';
@@ -65,7 +65,7 @@ export class CameraRig {
     this.zoom = clamp(this.zoom + wheel * 0.12, 0.55, 1.9);
   }
 
-  update(s: SkiState, dt: number, time: number): void {
+  update(s: RigState, dt: number, time: number): void {
     const cam = this.camera;
     const fx = Math.sin(s.yaw);
     const fz = Math.cos(s.yaw);

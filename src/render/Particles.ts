@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { SkiState } from '../physics/SkiPhysics';
+import type { RigState } from '../disciplines/types';
 import type { TerrainLike } from '../physics/Terrain';
 
 /**
@@ -70,9 +70,9 @@ export class SnowSpray {
     this.alpha[i] = 1;
   }
 
-  update(s: SkiState, brake: boolean, dt: number, terrain: TerrainLike): void {
+  update(s: RigState, brake: boolean, dt: number, terrain: TerrainLike): void {
     // Emission selon l'activite du skieur.
-    if (s.mode === 'ski' && s.speed > 2) {
+    if (s.mode === 'ground' && s.speed > 2) {
       const slip = Math.abs(s.slip);
       let rate = 0;
       if (slip > 1.2) rate += slip * 10;
@@ -87,7 +87,7 @@ export class SnowSpray {
         this.carry -= 1;
         const side = Math.random() > 0.5 ? 1 : -1;
         const lateral = s.slip >= 0 ? 1 : -1;
-        const back = 0.35 + Math.random() * 0.5;
+        const back = 0.35 + Math.random() * 0.55;
         const px = s.pos.x - fx * 0.4 + rx * side * 0.16;
         const pz = s.pos.z - fz * 0.4 + rz * side * 0.16;
         const py = terrain.heightAt(px, pz) + 0.08;
@@ -148,7 +148,7 @@ export class SnowSpray {
 
   private prevLandings = 0;
 
-  private landBurst(s: SkiState, terrain: TerrainLike): void {
+  private landBurst(s: RigState, terrain: TerrainLike): void {
     const h = terrain.heightAt(s.pos.x, s.pos.z);
     const n = Math.min(34, Math.round(s.lastImpact * 6));
     for (let i = 0; i < n; i++) {
