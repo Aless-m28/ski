@@ -144,6 +144,47 @@
               </label>
               <label class="chk"><input id="menu-invert-y" type="checkbox" /> Inverser l’axe Y (souris)</label>
               <label class="chk"><input id="menu-minimap" type="checkbox" /> Afficher la mini-carte en jeu (N)</label>
+              <h3>Performance</h3>
+              <p class="perf-line" id="menu-perf">— i/s</p>
+              <div class="btn-col">
+                <button type="button" id="btn-perf-test">Tester 10 secondes</button>
+              </div>
+              <p class="muted small" id="menu-perf-result">Lancez un test de 10 secondes : i/s moyen, minimum et preset utilisé.</p>
+            </section>
+            <section>
+              <h3>Météo et heure</h3>
+              <label class="slider-label">Météo
+                <select id="menu-weather">
+                  <option value="auto">Dynamique (change seule)</option>
+                  <option value="clear">Grand beau</option>
+                  <option value="cloudy">Nuageux</option>
+                  <option value="fog">Brouillard</option>
+                  <option value="snow-light">Neige faible</option>
+                  <option value="snow-medium">Neige moyenne</option>
+                  <option value="snow-heavy">Neige forte</option>
+                  <option value="storm">Tempête de neige</option>
+                </select>
+              </label>
+              <label class="chk"><input id="menu-time-dynamic" type="checkbox" checked /> Heure dynamique (départ : heure réelle)</label>
+              <label class="slider-label">Heure <span id="menu-hour-val">09:00</span>
+                <input id="menu-hour" type="range" min="0" max="24" step="0.25" value="9" />
+              </label>
+              <label class="chk"><input id="menu-headlamp" type="checkbox" checked /> Phare du joueur la nuit</label>
+              <p class="muted small">La neige fraîche rend la piste poudreuse (plus lente en ligne droite, plus tolérante) ; la glace reste rapide et exigeante. Le vent déporte le wingsuit et le parapente.</p>
+            </section>
+            <section>
+              <h3>Audio</h3>
+              <label class="chk"><input id="menu-audio-mute" type="checkbox" /> Couper tous les sons</label>
+              <label class="slider-label">Ambiance <span id="menu-amb-val">70</span>
+                <input id="menu-amb" type="range" min="0" max="100" step="1" value="70" />
+              </label>
+              <label class="slider-label">Effets <span id="menu-fx-val">80</span>
+                <input id="menu-fx" type="range" min="0" max="100" step="1" value="80" />
+              </label>
+              <label class="slider-label">Interface <span id="menu-ui-val">60</span>
+                <input id="menu-ui" type="range" min="0" max="100" step="1" value="60" />
+              </label>
+              <p class="muted small" id="menu-audio-note">Le son démarre après votre premier clic ou touche (pas de lecture bloquée).</p>
             </section>
             <section>
               <h3>Actions</h3>
