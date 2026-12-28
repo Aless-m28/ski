@@ -4,10 +4,11 @@ Le monde est une chaîne de montagnes alpine **fictive** de 48 × 48 km, génér
 procédurale et déterministe : aucun serveur, aucun compte, aucune donnée envoyée.
 - **Site en ligne** : https://aless-m28.github.io/ski/
 - **Dépôt** : https://github.com/Aless-m28/ski
-- **Version actuelle (lot 8)** : dix disciplines (ski, snowboard, wingsuit, parapente, luge,
-  snowmobile, VTT, speed riding, patinage, alpinisme / escalade), zones dédiées (VTT, speed
-  riding, lac gelé, voies d'escalade, itinéraire de sommet) avec calque de carte, activités
-  associées, commandes tactiles sur téléphone ; par-dessus les lots 7 (météo, nuit, sons,
+- **Version actuelle (lot 9, phase finale)** : dix disciplines (ski, snowboard, wingsuit,
+  parapente, luge, snowmobile, VTT, speed riding, patinage, alpinisme / escalade), roche
+  sculptée et relief de neige dans le shader du terrain, halos lumineux nocturnes, parcours
+  d'activités refaits pour être franchissables, commandes tactiles sur téléphone ; par-dessus
+  les lots 8 (quatre nouvelles disciplines, monde dédié, mobile), 7 (météo, nuit, sons,
   performance), 6 (GPS, carte avancée, sauvegarde complète, manette), 5 (caméra, apparence,
   progression), 4 (268 pistes, 3 stations, PNJ, carte) et 3 (graphismes, ski animé, remontées).
 ---
@@ -20,7 +21,7 @@ procédurale et déterministe : aucun serveur, aucun compte, aucune donnée envo
 - **Physique du ski** : pente, neige (poudreuse, damée, glacée, printemps), air, virages,
   carving, dérapage, freinage, sauts, réceptions, chutes et relevé, collisions.
 - **Interface** : HUD, menu pause, carte topographique, 5 vues caméra, qualités graphiques.
-Voir les sections lots 2 à 5 ci-dessous pour les ajouts.
+Voir les sections lots 2 à 9 ci-dessous pour les ajouts.
 ## 1 bis. Lot 2 — multi-sports et équipements interchangeables
 ### Disciplines
 - **6 disciplines**, changement par touches **1 à 6** (personnalisables dans Réglages ; codes
@@ -66,7 +67,7 @@ et la récompense.
 ```
 src/disciplines/   types communs, DisciplineManager (transition + règles), un contrôleur par discipline
 src/equipment/     Equipment.ts : catalogue, raretés, statistiques, progression, boutique
-src/activities/    Activities.ts : définitions des 20 activités + ActivityRunner
+src/activities/    Activities.ts : définitions des activités + ActivityRunner
 src/world/         WorldFeatures.ts (sites, zones, courants, parcours), RampField.ts (modules),
                    FeatureTerrain.ts (relief + modules pour la physique)
 src/render/        models.ts, PlayerView.ts (modèles et transitions), WorldFeatureViews.ts (balises,
@@ -82,9 +83,9 @@ déplacement (`DisciplineManager`, `Game`) n'est pas à réécrire.
   les branches, 3 tailles et variations de teinte, `InstancedMesh` + 2 LOD ; 4 formes de rochers
   sculptées avec strates et neige sur les arêtes (`src/render/Vegetation.ts`).
 - Textures PBR procédurales (`src/render/Textures.ts`) : neige (grain, bosses), neige damée
-  (cordure), poudreuse, roche, glace, bois. Le terrain (`src/world/TerrainStreamer.ts`) applique
-  un shader de splatting selon la pente, l'altitude et l'exposition, avec relief micro et reflets
-  scintillants (sparkle).
+  (cordure), poudreuse, roche, glace, bois. Le terrain (`src/world/TerrainShader.ts`) applique
+  un shader de splatting selon la pente, l'altitude et l'exposition, avec relief procédural et
+  reflets scintillants (sparkle).
 - Ciel atmosphérique (dôme dégradé + soleil chaud), nuages procéduraux qui défilent, lumière
   hémisphérique ciel/neige, lumière d'appoint froide, ombres portées douces PCF (une seule
   cascade centrée sur le joueur, ±95 m — le CSM multi-cascades n'est pas utilisé : il entre en
@@ -183,7 +184,7 @@ déplacement (`DisciplineManager`, `Game`) n'est pas à réécrire.
 npm install        # installe les dépendances (lockfile fourni : npm ci)
 npm run dev        # serveur de developpement Vite sur http://localhost:5173/ski/
 npm run typecheck  # verification TypeScript stricte
-npm test           # tests unitaires Vitest (physique, monde, disciplines, intégration, lot 3)
+npm test           # tests unitaires Vitest (physique, monde, disciplines, intégration, lots 3 à 9)
 npm run build      # typecheck + build de production dans dist/
 npm run preview    # sert dist/ localement
 ```
@@ -255,9 +256,7 @@ Même architecture que les six existantes (`Controller<S>`, `DisciplineManager`)
 ### Monde dédié (`WorldFeatures.ts`, `Destinations.ts`, `MapView.ts`)
 - 3 zones VTT balisées (départ en station, boucle en forêt, descente engagée), 2 pentes de speed
   riding (versant nord et sud), 1 lac gelé avec piste de patinage (`glace-lac`), 3 voies
-  d'escalade, 1 itinéraire d'alpinisme jusqu'à un sommet. Les zones sont placées sur le terrain
-  réel par recherche de pente (VTT : 6 à 26° avec corridor de 200 m ; lac : vrai lac plat ;
-  speed riding : pente 14 à 34° avec corridor skiable de 175 m ; hors du point de départ).
+  d'escalade, 1 itinéraire d'alpinisme jusqu'à un sommet.
 - **Carte M** : nouveau calque « VTT & montagne » (activé par défaut, désactivable), couleurs
   propres (VTT vert, speed riding rose, patinage cyan, escalade / alpinisme ocre) ; zones
   téléportables (groupe « VTT, glace & montagne ») et guidables au GPS.
@@ -296,3 +295,87 @@ Même architecture que les six existantes (`Controller<S>`, `DisciplineManager`)
 - **Tactile** vérifié en émulation aux dimensions téléphone, pas sur appareil physique.
 - **Équilibrage** des 4 disciplines et de leurs 10 activités à ajuster après des parties réelles.
 - **Phase finale** : polish graphique, équilibrage, contenu long (~300 h), publication.
+
+## Lot 9 — phase finale (graphismes, activités de bout en bout, finition)
+
+### Graphismes (`TerrainShader.ts`, `TerrainStreamer.ts`, `NightLights.ts`)
+- **Roche sculptée en paroi** (shader PBR du terrain, module dédié `TerrainShader.ts`) : strates
+  horizontales déformées, fissures, arêtes, bosses de relief par perturbation de normale, vires
+  et corniches enneigées sur les replats, **plaques de glace bleue** lisses et brillantes sur les
+  parois raides au-dessus de 2 200–3 000 m.
+- **Relief de neige** : bosses, accumulation au vent et congères (bruit procédural + normale
+  bosselée), grain et reflets scintillants conservés, damage « corduroy » sur les pistes.
+- **Ombres de contact** : joueur (`ContactShadow.ts`, lot 8) + **disques doux sous chaque arbre**
+  (InstancedMesh par tuile, alignés sur la pente).
+- **Fondu d'apparition des arbres** : matériau transparent par tuile qui passe à opaque en 0,6 s
+  (plus d'apparition brutale de la végétation au chargement d'une tuile).
+- **Lumières nocturnes** : les 3 lampes ponctuelles des refuges / gares projettent désormais un
+  **halo chaud au sol** (tache additive sur la neige, qui s'éteint avec la distance).
+- Captures : `shots/lot9-online-01-station-jour.png` (nuit chargée), `02-station-jour.png`
+  (station de jour, 12 h), `03-paroi-jour.png` (paroi rocheuse), `04-station-nuit.png` (22 h,
+  halos des refuges), `05-paysage-844x390.png` (paysage mobile).
+
+### Activités de bout en bout (`Activities.ts`, `AlpinismPhysics.ts`, `tests/lot9.test.ts`)
+- **Parcours à portes refaits** : `descentGates()` trace un itinéraire qui descend (évite les
+  montées et les parois trop raides) et arrête le tracé au fond de vallée plat ; les portes ne
+  demandent plus de remonter une pente (ski-course, slalom, freerides, snowpark, luge).
+  Départs skiables (`startAbove`) pour les freerides et le snowpark.
+- **Boucle de patinage** resserrée sur la glace plate du lac (vérifiée : toutes les portes sur le
+  lac, pente douce).
+- **Bug corrigé en alpinisme** : une chute ne projette plus le joueur à 1 200 m/s sur des
+  kilomètres (`fallSlide` 1 200 → 12 m/s) ; la chute repart du point de départ du pas.
+- **Vérifié avec la vraie physique** (pilote automatique dans `tests/lot9.test.ts`, 7 disciplines) :
+  ski (Course du Valmont), snowboard (Snowpark), luge (Descente), snowmobile (Circuit), VTT
+  (Descente VTT), speed riding (Run), patinage (Pirouettes) — réussite, crédits, XP, record,
+  sauvegarde, rechargement et relance.
+- **Vérifié par le runner à trajectoire scriptée** (3 disciplines) : wingsuit (ws-course),
+  parapente (pg-distance), alpinisme (alp-sommet) — mêmes contrôles de récompense / record /
+  sauvegarde / relance. *Le pilotage automatique de ces trois disciplines en vol réel n'a pas
+  été validé.*
+- **Vérifié en ligne** (site déployé) : activité VTT « Descente VTT chronométrée » menée à la
+  réussite via l'API de debug (joueur placé sur chaque porte) → toast, crédits 100 → 383, XP
+  235 → 490, record `vtt-descente` 1,01 s, niveau 5, objectif « Gagner 150 crédits » validé ;
+  après rechargement de la page : crédits 383, XP 490, record et activité conservés
+  (`alpine.save.v3`). Les 9 autres disciplines n'ont pas été menées à la réussite en ligne.
+
+### Équilibrage et contenu
+- Barème vérifié par test : les 30 activités rapportent entre 0,55 et 3,5 crédits par seconde
+  de limite de temps (une activité courte ne rapporte pas plus qu'une longue à durée égale),
+  limites de 60 à 480 s.
+- Constat des essais réels (tests) : le ski et la luge ne peuvent pas repartir d'un arrêt sur du
+  plat (pas de poussée) → les parcours ont été coupés avant le fond de vallée plat.
+- **Contenu long : l'estimation honnête est loin des « 300 h » annoncées.** Ce qui est réellement
+  là : 268 pistes + 330 destinations (exploration ~8–15 h), 30 activités (une réussite par
+  activité ~1–2 h ; records à battre ~5–10 h), 10 disciplines (~5 h), équipement / tenues /
+  déblocages (~15–20 h de jeu cumulé), objectifs journaliers / hebdomadaires (illimités dans le
+  temps mais répétitifs). **Ordre de grandeur réaliste : 30 à 50 h** pour un joueur motivé, bien
+  moins pour un joueur moyen. Les séries d'objectifs par discipline, médailles, classements
+  locaux et récompenses de collection ne sont **pas** ajoutés dans ce lot.
+
+### Mobile et détails
+- **Paysage 844×390 vérifié en ligne** (émulation tactile) : joystick 104 px en bas à gauche,
+  7 boutons (4 + 3) en bas à droite, mini-carte en haut à droite, aucun chevauchement, aucune
+  zone coupée (capture `shots/lot9-online-05-paysage-844x390.png`).
+- **Mini-carte** : noms des remontées et des stations affichés seulement à proximité du joueur,
+  anti-chevauchement par rectangles réservés, polices réduites (lisible à 140 px).
+- **Infobulle sous 340 px** : repositionnée au-dessus des commandes (règle `max-width: 340px`),
+  GPS masqué. *Non vérifié visuellement sur un écran de 320 px.*
+
+### Tests et build
+- `npx tsc --noEmit` OK ; `npx vitest run` : **252 tests / 17 fichiers verts** (dont
+  `tests/lot9.test.ts`, 14 tests) ; `npx vite build` OK.
+- Déploiement GitHub Pages : CI « Deploy Alpine on GitHub Pages » verte (bundle
+  `assets/index-1yy5GN3p.js`).
+
+### Limites connues et reste à faire (lot 10 éventuel)
+- **Non vérifié** : 60 i/s sur un vrai PC (navigateur cloud en rendu logiciel ~1 i/s), manette
+  réelle, téléphone réel, sons.
+- **Graphismes** : pas de fondu d'apparition pour les bâtiments (statiques), silhouette de crête
+  toujours portée par le maillage (pas de corniches en surplomb), roche très floue vue de tout
+  près (< 5 m).
+- **Activités** : wingsuit, parapente et alpinisme non pilotés jusqu'à la réussite en vol réel ;
+  `ski-freeride`, `sb-rails`, `sb-halfpipe`, `pat-course`, `alp-voie` non menées à la réussite ;
+  pas de ski de poussée sur le plat.
+- **Contenu long** : séries d'objectifs par discipline, médailles, classements locaux,
+  récompenses de collection à créer ; estimation réelle 30–50 h, pas 300 h.
+- **Mobile** : écran < 340 px non testé visuellement ; tactile non testé sur appareil physique.
