@@ -156,7 +156,7 @@ export const UNLOCKS: UnlockDef[] = (() => {
 
 // ------------------------------------------------------------- objectifs
 
-export type ObjectiveMetric = 'credits' | 'activities' | 'trails' | 'lifts' | 'jumps' | 'distance' | 'summits';
+export type ObjectiveMetric = 'credits' | 'activities' | 'trails' | 'lifts' | 'jumps' | 'distance' | 'summits' | 'vtt' | 'glisse' | 'montagne';
 
 export interface ObjectiveDef {
   id: string;
@@ -175,6 +175,8 @@ const DAILY_POOL: ObjectiveDef[] = [
   { id: 'd-lifts', scope: 'daily', name: 'Emprunter 2 remontées', metric: 'lifts', target: 2, rewardCredits: 40, rewardXp: 30 },
   { id: 'd-distance', scope: 'daily', name: 'Parcourir 2 000 m', metric: 'distance', target: 2000, rewardCredits: 60, rewardXp: 40 },
   { id: 'd-credits', scope: 'daily', name: 'Gagner 150 crédits', metric: 'credits', target: 150, rewardCredits: 50, rewardXp: 35 },
+  { id: 'd-vtt', scope: 'daily', name: 'Réussir 1 activité VTT', metric: 'vtt', target: 1, rewardCredits: 70, rewardXp: 45 },
+  { id: 'd-glisse', scope: 'daily', name: 'Réussir 1 activité de glisse (patinage ou speed riding)', metric: 'glisse', target: 1, rewardCredits: 70, rewardXp: 45 },
 ];
 
 const WEEKLY_POOL: ObjectiveDef[] = [
@@ -184,6 +186,7 @@ const WEEKLY_POOL: ObjectiveDef[] = [
   { id: 'w-distance', scope: 'weekly', name: 'Parcourir 15 000 m', metric: 'distance', target: 15000, rewardCredits: 300, rewardXp: 180 },
   { id: 'w-jumps', scope: 'weekly', name: 'Réussir 25 sauts', metric: 'jumps', target: 25, rewardCredits: 200, rewardXp: 120 },
   { id: 'w-summits', scope: 'weekly', name: 'Se poser sur 1 sommet', metric: 'summits', target: 1, rewardCredits: 300, rewardXp: 200 },
+  { id: 'w-montagne', scope: 'weekly', name: 'Réussir 3 activités VTT, glace ou montagne', metric: 'montagne', target: 3, rewardCredits: 300, rewardXp: 180 },
 ];
 
 const OBJECTIVE_BY_ID: Record<string, ObjectiveDef> = Object.fromEntries([...DAILY_POOL, ...WEEKLY_POOL].map((o) => [o.id, o]));
