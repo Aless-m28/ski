@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SUN_DIRECTION } from '../world/WorldConfig';
+import { skyLook, sunDirection, type SkyLook, type WeatherSnapshot } from '../core/Weather';
 
 export interface SkyOptions {
   shadows: boolean;
@@ -15,6 +16,7 @@ export interface SkyOptions {
  * - Soleil directionnel chaud avec ombres portees douces (PCF) qui suivent le
  *   joueur ; lumiere hemispherique ciel / neige pour l'ambiance.
  * - Brume : couleur d'horizon fournie pour le brouillard de la scene.
+ * - Cycle jour/nuit (setDay) : soleil mobile, lune, etoiles, nuages au vent.
  */
 export class Sky {
   readonly mesh: THREE.Mesh;
@@ -27,6 +29,15 @@ export class Sky {
   private readonly fill: THREE.DirectionalLight;
   private time = 0;
   private cloudsOn = true;
+  /** Direction de la lumiere dominante : soleil le jour, lune la nuit. */
+  private readonly lightDir = new THREE.Vector3();
+  private readonly moonDir = new THREE.Vector3(0, 1, 0);
+  private readonly fogCol = new THREE.Color(0xcfdcec);
+  private readonly cloudOffset = new THREE.Vector2();
+  private readonly tmpC = new THREE.Color();
+  private cloudWind = new THREE.Vector2(0.01, 0.004);
+  /** Derniere palette appliquee (utilisee par le brouillard et l'audio). */
+  look: SkyLook = skyLook(12, 0.12, 0, 1);
 
   constructor(scene: THREE.Scene) {
     const sunDir = new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize();
@@ -44,6 +55,8 @@ export class Sky {
         horizon: { value: new THREE.Color(0xf1dcc6) },
         ground: { value: new THREE.Color(0x9fb6cf) },
         sunColor: { value: new THREE.Color(0xfff0cf) },
+        night: { value: 0 },
+        moonDir: { value: new THREE.Vector3(0, 1, 0) },
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -60,7 +73,10 @@ export class Sky {
         uniform vec3 horizon;
         uniform vec3 ground;
         uniform vec3 sunColor;
+        uniform float night;
+        uniform vec3 moonDir;
         varying vec3 vDir;
+        float hash3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
         void main() {
           vec3 d = normalize(vDir);
           float h = clamp(d.y, -0.25, 1.0);
@@ -74,7 +90,17 @@ export class Sky {
           if (h < 0.0) col = mix(hor, ground, clamp(-h * 6.0, 0.0, 1.0));
           // Halo, couronne et disque solaires.
           float disc = smoothstep(0.99955, 0.99985, sd);
-          col += sunColor * (pow(sd, 1400.0) * 2.2 + pow(sd, 90.0) * 0.5 + pow(sd, 8.0) * 0.14 + disc * 9.0);
+          col += sunColor * (pow(sd, 1400.0) * 2.2 + pow(sd, 90.0) * 0.5 + pow(sd, 8.0) * 0.14 + disc * 9.0) * (1.0 - night * 0.95);
+          // Etoiles (nuit) : grille de directions, scintillement doux.
+          if (night > 0.01 && d.y > 0.02) {
+            vec3 cell = floor(d * 240.0);
+            float h = hash3(cell);
+            float star = smoothstep(0.9970, 0.9994, h) * smoothstep(0.02, 0.22, d.y);
+            col += vec3(0.82, 0.9, 1.0) * star * night * 1.7;
+          }
+          // Lune : disque + halo.
+          float md = max(dot(d, moonDir), 0.0);
+          col += vec3(0.8, 0.87, 1.0) * (smoothstep(0.9991, 0.99955, md) * 1.9 + pow(md, 180.0) * 0.4) * night;
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -98,6 +124,8 @@ export class Sky {
         time: { value: 0 },
         sunColor: { value: new THREE.Color(0xfff0dc) },
         shadowColor: { value: new THREE.Color(0x7d93b4) },
+        cover: { value: 0.12 },
+        offset: { value: new THREE.Vector2(0, 0) },
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -112,6 +140,8 @@ export class Sky {
         uniform float time;
         uniform vec3 sunColor;
         uniform vec3 shadowColor;
+        uniform float cover;
+        uniform vec2 offset;
         varying vec3 vDir;
         float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float noise(vec2 p) {
@@ -129,10 +159,12 @@ export class Sky {
           if (d.y < 0.015) discard;
           // Projection sur un plan de nuages (perspective).
           vec2 uv = d.xz / (d.y + 0.14) * 1.35;
-          vec2 wind = vec2(time * 0.012, time * 0.005);
+          // Les nuages defilent avec le vent (offset accumule cote JS).
+          vec2 wind = offset;
           float base = fbm(uv * 1.15 + wind);
           float detail = fbm(uv * 3.1 - wind * 1.7);
-          float dens = smoothstep(0.5, 0.86, base * 0.72 + detail * 0.38);
+          float th = mix(0.6, 0.2, cover);
+          float dens = smoothstep(th, th + 0.34, base * 0.72 + detail * 0.38);
           // Eclaircissement vers l'horizon et fondu.
           float fade = smoothstep(0.015, 0.2, d.y) * (1.0 - smoothstep(0.72, 1.0, d.y) * 0.55);
           float sd = max(dot(d, sunDir), 0.0);
@@ -140,7 +172,7 @@ export class Sky {
           float light = clamp(0.45 + 0.65 * sd + 0.25 * (detail - 0.5), 0.0, 1.4);
           vec3 col = mix(shadowColor, sunColor, light);
           col += vec3(1.0, 0.72, 0.42) * pow(sd, 5.0) * 0.4 * (1.0 - dens);
-          float a = dens * fade * 0.82;
+          float a = dens * fade * mix(0.55, 0.97, cover);
           gl_FragColor = vec4(col, a);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -177,6 +209,8 @@ export class Sky {
     this.fill = new THREE.DirectionalLight(0x9dc0ff, 0.42);
     this.fill.position.set(-sunDir.x * 100, 60, -sunDir.z * 100);
     scene.add(this.fill);
+    this.lightDir.copy(sunDir);
+    this.moonDir.set(-sunDir.x, 0.62, -sunDir.z).normalize();
   }
 
   /** Le soleil, le ciel et les nuages suivent la camera (ombres precises autour du joueur). */
@@ -185,23 +219,68 @@ export class Sky {
     this.clouds.position.copy(camera.position);
     this.sun.target.position.set(focusX, focusY, focusZ);
     this.sun.position.set(
-      focusX + this.sunDir.x * 320,
-      focusY + this.sunDir.y * 320,
-      focusZ + this.sunDir.z * 320,
+      focusX + this.lightDir.x * 320,
+      focusY + this.lightDir.y * 320,
+      focusZ + this.lightDir.z * 320,
     );
     this.sun.target.updateMatrixWorld();
-    this.fill.position.set(camera.position.x - this.sunDir.x * 100, camera.position.y + 80, camera.position.z - this.sunDir.z * 100);
+    this.fill.position.set(camera.position.x - this.lightDir.x * 100, camera.position.y + 80, camera.position.z - this.lightDir.z * 100);
   }
 
-  /** Avance l'animation des nuages. */
+  /** Avance l'animation des nuages (le vent les fait defiler). */
   tick(timeSec: number): void {
+    const dt = Math.max(0, Math.min(0.25, timeSec - this.time));
     this.time = timeSec;
-    if (this.cloudsOn) this.cloudMat.uniforms.time.value = timeSec;
+    if (!this.cloudsOn) return;
+    this.cloudOffset.x += this.cloudWind.x * dt;
+    this.cloudOffset.y += this.cloudWind.y * dt;
+    (this.cloudMat.uniforms.offset.value as THREE.Vector2).copy(this.cloudOffset);
   }
 
   /** Couleur d'horizon (brouillard) a utiliser pour scene.fog. */
   fogColor(): THREE.Color {
-    return new THREE.Color(0xcfdcec);
+    return this.fogCol;
+  }
+
+  /**
+   * Applique l'heure et la meteo : position du soleil, palette du ciel, lune
+   * et etoiles la nuit, nuages, lumiere directionnelle et hemispherique.
+   */
+  setDay(cs: WeatherSnapshot): void {
+    const lk = skyLook(cs.hour, cs.cloud, cs.fog, cs.sunMul);
+    this.look = lk;
+    sunDirection(cs.hour, this.sunDir);
+    // De jour : le soleil. De nuit : la lune, opposee au soleil.
+    if (this.sunDir.y > 0.04) {
+      this.lightDir.copy(this.sunDir);
+      this.moonDir.set(-this.sunDir.x, -this.sunDir.y, -this.sunDir.z).normalize();
+    } else {
+      this.lightDir.set(-this.sunDir.x, 0.62, -this.sunDir.z).normalize();
+      this.moonDir.copy(this.lightDir);
+    }
+    const u = this.mat.uniforms;
+    (u.zenith.value as THREE.Color).setHex(lk.zenith);
+    (u.mid.value as THREE.Color).setHex(lk.mid);
+    (u.horizon.value as THREE.Color).setHex(lk.horizon);
+    (u.ground.value as THREE.Color).setHex(lk.ground);
+    (u.sunColor.value as THREE.Color).setHex(lk.sunColor);
+    u.night.value = lk.night;
+    (u.moonDir.value as THREE.Vector3).copy(this.moonDir);
+
+    const cu = this.cloudMat.uniforms;
+    cu.cover.value = cs.cloud;
+    (cu.sunColor.value as THREE.Color).setHex(lk.sunColor).lerp(this.tmpC.setHex(0xdfe6ee), cs.cloud * 0.35 * (1 - lk.night));
+    (cu.shadowColor.value as THREE.Color).setHex(lk.mid).lerp(this.tmpC.setHex(0x8f9dad), cs.cloud * 0.55);
+    (cu.sunDir.value as THREE.Vector3).copy(this.sunDir);
+    this.cloudWind.set(0.004 * cs.windX + 0.004, 0.004 * cs.windZ + 0.0015);
+
+    this.fogCol.setHex(lk.fogColor);
+    this.sun.color.setHex(lk.sunColor);
+    this.sun.intensity = lk.sunInt;
+    this.hemi.color.setHex(lk.hemiSky);
+    this.hemi.groundColor.setHex(lk.hemiGround);
+    this.hemi.intensity = lk.hemiInt;
+    this.fill.intensity = lk.fillInt;
   }
 
   setShadows(enabled: boolean): void {
