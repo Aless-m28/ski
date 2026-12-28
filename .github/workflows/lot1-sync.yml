@@ -27,6 +27,7 @@ jobs:
           set -euo pipefail
           git rm -r -q .
           tar -xzf /tmp/lot1.tar.gz -C .
+          git checkout HEAD -- .github/workflows
           git add -A
           git status --short | tail -5
 
@@ -35,5 +36,5 @@ jobs:
           set -euo pipefail
           git config user.name "Aless-m28"
           git config user.email "malessio869@gmail.com"
-          git commit -q -m "Lot 1 : refonte complète en 3D — ALPINE, Dent de Valmont, direction artistique et première piste jouable" -m "Nouvelle base Three.js + TypeScript + Vite : ciel et lumière golden hour, relief sculpté, forêts et rochers instanciés, refuge et télécabine, post-traitement cinéma, skieur articulé, physique de ski (carving, freinage, saut, 360, chute et relevé), HUD avec mini-carte, contrôles clavier, manette et tactiles, audio procédural, tests Vitest et déploiement GitHub Pages."
+          git commit -q -m "Lot 1 : refonte complète en 3D — ALPINE, Dent de Valmont, direction artistique et première piste jouable" -m "Nouvelle base Three.js + TypeScript + Vite : ciel et lumière golden hour, relief sculpté, forêts et rochers instanciés, refuge et télécabine, post-traitement cinéma, skieur articulé, physique de ski (carving, freinage, saut, 360, chute et relevé), HUD avec mini-carte, contrôles clavier, manette et tactiles, audio procédural, tests Vitest et déploiement GitHub Pages." -m "Generated with Freebuff" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
           git push origin HEAD:main
