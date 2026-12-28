@@ -56,6 +56,10 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
   const fwdZ = Math.cos(head);
   const rightX = -fwdZ;
   const rightZ = fwdX;
+  // Les drapeaux d'activite sont decales a 26 m du point de depart (gauche) :
+  // le spawn et la camera restent entierement degages.
+  const flagX = spawn.x - rightX * 26;
+  const flagZ = spawn.z - rightZ * 26;
 
   // ------------------------------------------------------------------ SKI
   acts.push({
@@ -64,7 +68,7 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
     name: 'Course du Valmont',
     description: 'Descente chronométrée : passez les 6 portes dans l’ordre.',
     kind: 'gates',
-    site: { x: spawn.x, z: spawn.z, yaw: head },
+    site: { x: flagX, z: flagZ, yaw: head },
     gates: lineGround(hf, spawn.x, spawn.z, head, [[45, 0], [95, 6], [145, -6], [195, 6], [245, -5], [295, 0]], 9),
     target: 0,
     timeLimit: 100,
@@ -94,7 +98,7 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
     name: 'Défi de vitesse',
     description: 'Atteignez 100 km/h le plus vite possible (Maj pour la position aérodynamique).',
     kind: 'speed',
-    site: { x: spawn.x, z: spawn.z, yaw: head },
+    site: { x: flagX, z: flagZ, yaw: head },
     gates: [],
     target: 100 / 3.6,
     timeLimit: 60,
