@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { TerrainLike } from '../physics/Terrain';
 import type { RigState } from '../disciplines/types';
 import type { Palette } from '../equipment/Equipment';
+import { defaultLookEquipped, resolveLook, type LookStyle } from '../character/Look';
 import { clamp, damp } from '../world/Random';
 
 /** Modeles 3D des six disciplines (primitives Three.js, couleurs issues de l'equipement). */
@@ -15,19 +16,50 @@ const tmpQ = new THREE.Quaternion();
 const tmpQ2 = new THREE.Quaternion();
 const tmpM = new THREE.Matrix4();
 
+/** Materiaux dedies a l'apparence du personnage (independants de l'equipement). */
+export interface LookMats {
+  jacket: THREE.MeshStandardMaterial;
+  pants: THREE.MeshStandardMaterial;
+  gloves: THREE.MeshStandardMaterial;
+  helmet: THREE.MeshStandardMaterial;
+  lens: THREE.MeshStandardMaterial;
+  scarf: THREE.MeshStandardMaterial;
+  pack: THREE.MeshStandardMaterial;
+  stripe: THREE.MeshStandardMaterial;
+  style: LookStyle;
+}
+
 export interface Slots {
   primary: THREE.MeshStandardMaterial;
   secondary: THREE.MeshStandardMaterial;
   accent: THREE.MeshStandardMaterial;
   gear: THREE.MeshStandardMaterial;
+  /** Apparence du personnage (tenue, casque, masque, sac, echarpe). */
+  look?: LookMats;
 }
 
-export function makeSlots(p: Palette): Slots {
+function makeLookMats(style: LookStyle): LookMats {
+  return {
+    jacket: new THREE.MeshStandardMaterial({ color: style.jacket, roughness: 0.72 }),
+    pants: new THREE.MeshStandardMaterial({ color: style.pants, roughness: 0.86 }),
+    gloves: new THREE.MeshStandardMaterial({ color: style.gloves, roughness: 0.6, metalness: 0.08 }),
+    helmet: new THREE.MeshStandardMaterial({ color: style.headColor, roughness: 0.45 }),
+    lens: new THREE.MeshStandardMaterial({ color: style.gogglesColor, roughness: 0.08, metalness: 0.9, emissive: 0x2a1400, emissiveIntensity: 0.6 }),
+    scarf: new THREE.MeshStandardMaterial({ color: style.scarfColor, roughness: 0.8 }),
+    pack: new THREE.MeshStandardMaterial({ color: style.packColor, roughness: 0.8 }),
+    stripe: new THREE.MeshStandardMaterial({ color: style.stripe, roughness: 0.5 }),
+    style,
+  };
+}
+
+export function makeSlots(p: Palette, look?: LookStyle): Slots {
+  const style = look ?? resolveLook(defaultLookEquipped());
   return {
     primary: new THREE.MeshStandardMaterial({ color: p.primary, roughness: 0.72 }),
     secondary: new THREE.MeshStandardMaterial({ color: p.secondary, roughness: 0.86 }),
     accent: new THREE.MeshStandardMaterial({ color: p.accent, roughness: 0.5 }),
     gear: new THREE.MeshStandardMaterial({ color: p.gear, roughness: 0.55 }),
+    look: makeLookMats(style),
   };
 }
 
@@ -36,6 +68,21 @@ export function applyPalette(slots: Slots, p: Palette): void {
   slots.secondary.color.setHex(p.secondary);
   slots.accent.color.setHex(p.accent);
   slots.gear.color.setHex(p.gear);
+}
+
+/** Applique un style (tenue, couleurs, accessoires) aux materiaux du personnage. */
+export function applyLook(slots: Slots, look: LookStyle): void {
+  const l = slots.look;
+  if (!l) return;
+  l.style = look;
+  l.jacket.color.setHex(look.jacket);
+  l.pants.color.setHex(look.pants);
+  l.gloves.color.setHex(look.gloves);
+  l.helmet.color.setHex(look.headColor);
+  l.lens.color.setHex(look.gogglesColor);
+  l.scarf.color.setHex(look.scarfColor);
+  l.pack.color.setHex(look.packColor);
+  l.stripe.color.setHex(look.stripe);
 }
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, shadow = true): THREE.Mesh {
