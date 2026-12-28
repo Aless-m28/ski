@@ -9,8 +9,8 @@ import { MAP_SIZE } from './MapBase';
  * nettes et lisibles.
  */
 export function ensureTrailLayer(m: MapView): void {
-  const hi = m.zoom >= 1.75;
-  const res = hi ? 3 : 1;
+  // Resolution du calque : 3x des x1,75, 4x a partir de x3,5 (nettete en zoom max).
+  const res = m.zoom >= 3.5 ? 4 : m.zoom >= 1.75 ? 3 : 1;
   const key = `${m.layers.trails}|${m.layers.lifts}|${m.layers.stations}|${m.filterDiff}|${m.filterType}|${m.trails.length}|${m.lifts.length}|${m.resorts.length}|${res}`;
   if (m.trailLayer && key === m.trailLayerKey) return;
   m.trailLayerKey = key;
@@ -94,7 +94,6 @@ export function ensureTrailLayer(m: MapView): void {
   }
   m.trailLayer = cv;
 }
-
 
 /**
  * Surligne une piste (survol ou selection) : liseret blanc puis couleur, depart marque.

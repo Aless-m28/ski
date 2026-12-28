@@ -84,6 +84,8 @@ function treeScale(species: number, h1: number, h4: number): number {
 export class WorldProps {
   buildings: BuildingDef[] = [];
   private trails: TrailsNetwork | null = null;
+  /** Zones degagees (point de depart) : ni arbre ni rocher dans le rayon. */
+  private readonly clearings: Array<{ x: number; z: number; r: number }> = [];
   private readonly treeCells = new Map<number, TreeInst[]>();
   private readonly rockCells = new Map<number, RockInst[]>();
   private readonly info: SurfaceInfo = {
@@ -114,6 +116,22 @@ export class WorldProps {
     this.buildings = list;
   }
 
+  /** Degage arbres et rochers autour d'un point (rayon r en metres). */
+  addClearing(x: number, z: number, r: number): void {
+    this.clearings.push({ x, z, r });
+    this.treeCells.clear();
+    this.rockCells.clear();
+  }
+
+  private inClearing(x: number, z: number): boolean {
+    for (const c of this.clearings) {
+      const dx = x - c.x;
+      const dz = z - c.z;
+      if (dx * dx + dz * dz < c.r * c.r) return true;
+    }
+    return false;
+  }
+
   /** Reseau de pistes : les arbres et rochers sont degages des traces. */
   setTrails(net: TrailsNetwork): void {
     this.trails = net;
@@ -137,6 +155,7 @@ export class WorldProps {
       const h4 = hash2(cx, cz, k * 7 + 4);
       const x = ox + 3 + h1 * (PROP_CELL - 6);
       const z = oz + 3 + h2 * (PROP_CELL - 6);
+      if (this.inClearing(x, z)) continue;
       const info = this.biome.sample(x, z, this.info);
       if (info.lake || info.rock > 0.55) continue;
       // Pres des refuges (zone de station) : quelques arbres sans feuilles et
@@ -184,6 +203,7 @@ export class WorldProps {
       const h4 = hash2(cx, cz, k * 5 + 304);
       const x = ox + 5 + h1 * (PROP_CELL - 10);
       const z = oz + 5 + h2 * (PROP_CELL - 10);
+      if (this.inClearing(x, z)) continue;
       const info = this.biome.sample(x, z, this.info);
       if (info.lake || info.rock < 0.35) continue;
       if (h3 > clamp((info.rock - 0.3) * 0.9, 0, 1) * 0.6) continue;
