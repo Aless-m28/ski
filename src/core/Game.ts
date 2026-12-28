@@ -34,6 +34,10 @@ import { updateDestBanner, embarkLift, stepLiftRide, teleportTo } from './GameAc
 import { placeAt, startGame, requestLock, openMenu, closeMenu, openMap, closeMap, setCheckpoint, useCheckpoint, restart, openTrail } from './UiFlow';
 import { applyCamera, setCamera, setQuality, applyQuality, onResize, updateWorldStreaming } from './Presentation';
 import { handleActivityEvents, onFlightLanded, startActivity, stopActivity } from './ActivityFlow';
+import { applyLook, trackMetric } from './ProgressionFlow';
+import { ZONE_LEVEL } from '../progression/Progression';
+import { resolveLook, lookItem } from '../character/Look';
+import { LookPreview } from '../ui/LookPreview';
 import { debugSnapshot } from './DebugSnapshot';
 import { updateDisciplineHud, updateActivityHud, updateTrailHud, refreshMenu } from './HudSync';
 import { buildTrails, trailDest, type TrailsNetwork, type TrailDef } from '../world/Trails';
@@ -86,6 +90,7 @@ export class Game {
   readonly player: PlayerView;
   readonly spray: SnowSpray;
   readonly featureViews: WorldFeatureViews;
+  readonly lookPreview: LookPreview;
 
   // Monde enrichi (sites, modules, courants), remontees et disciplines.
   readonly features: WorldFeatures;
@@ -133,6 +138,11 @@ export class Game {
   /** Duree d'affichage du bandeau d'arrivee apres une teleportation. */
   destBannerT = 0;
   teleporting = false;
+  // Suivi de progression (sauts, distance, piste en cours).
+  private lastJumps = 0;
+  private lastDist = 0;
+  private pendingDist = 0;
+  private trailRun: { id: string; dist: number; done: boolean } | null = null;
 
   // Contexte partage des pas de physique (reutilise, sans allocation par pas).
   readonly stepCtx: StepContext;
@@ -185,6 +195,8 @@ export class Game {
     this.dm = new DisciplineManager(this.terrain, probe, this.features);
     this.rig = new CameraRig(window.innerWidth / Math.max(1, window.innerHeight), this.terrain);
     this.rig.sensitivity = this.settings.data.sensitivity;
+    // Collision camera : batiments, pylones, arbres/rochers proches et terrain.
+    this.rig.blocker = (x, y, z) => this.camBlocked(x, y, z);
     this.player = new PlayerView(this.scene, this.terrain);
     this.spray = new SnowSpray(this.scene);
     this.featureViews = new WorldFeatureViews(this.scene, this.hf, this.features);
@@ -215,13 +227,20 @@ export class Game {
         out.z = 0;
         return this.features.currentAt(x, y, z, out);
       },
-      landingRadiusAt: (x, z) => this.features.landingAt(x, z)?.r ?? 0,
+      landingRadiusAt: (x, z) => {
+        const zone = this.features.landingAt(x, z);
+        if (!zone) return 0;
+        // Zone verrouillee avant son niveau : pas de posé possible (compte comme une chute).
+        if (this.progress.level() < (ZONE_LEVEL[zone.id] ?? 0)) return 0;
+        return zone.r;
+      },
     };
     void this.airScratch;
 
     // Progression et equipement (localStorage).
     this.equip = new EquipmentStore(this.progress);
     this.applyEquipment();
+    applyLook(this);
 
     // Entrees et interface.
     this.input = new Input(canvas);
@@ -255,12 +274,19 @@ export class Game {
       onKey: (d, code) => this.handleRebind(d, code),
       onTrailMap: (id) => this.openTrail(id, false),
       onTrailGo: (id) => this.openTrail(id, true),
+      onLook: (id) => this.handleLook(id),
+      onLookDisc: (d) => {
+        this.menu.lookDisc = d;
+        this.syncLookPreview();
+      },
     });
     this.map = new MapView(this.hf, () => this.closeMap(), (dest) => this.teleportTo(dest));
     this.map.setTrails(this.trails.trails);
     this.map.setLifts(this.lifts);
     this.map.setResorts(this.resorts);
     this.map.setDestinations(this.mapDests);
+    this.lookPreview = new LookPreview(byId<HTMLCanvasElement>('look-preview'), this.dm.view(), this.equip);
+    this.syncLookPreview();
 
     byId('btn-start').addEventListener('click', () => this.startGame());
     byId('btn-start-map').addEventListener('click', () => this.openMap('start'));
@@ -351,6 +377,7 @@ export class Game {
     // Rendu : post-traitement (bloom, SMAA, vignette, ACES) ou rendu direct selon le preset.
     this.renderer.autoClear = true;
     this.posts.render(dt);
+    if (this.phase === 'menu' && this.menu.visible && this.menu.activeTab === 'looks') this.lookPreview.render(dt);
   };
 
   step(dt: number, time: number): void {
@@ -469,6 +496,7 @@ export class Game {
       this.rig.reset();
       this.spray.reset();
     }
+    this.trackRun(v, dt);
 
     // --------------------------------------------------------- interaction
     this.nearBuilding = this.props.nearestBuilding(v.pos.x, v.pos.z, 12);
@@ -563,6 +591,13 @@ export class Game {
       this.hud.toast(chk.reason ?? 'Changement impossible', 1800);
       return;
     }
+    if (chk.launch) {
+      const req = ZONE_LEVEL[chk.launch.id] ?? 0;
+      if (req > 0 && this.progress.level() < req) {
+        this.hud.toast(`Zone verrouillée : niveau ${req} requis (${chk.launch.name})`, 2800);
+        return;
+      }
+    }
     if (this.runner.run) this.stopActivity();
     if (this.dm.beginSwitch(to, chk.launch ?? null)) {
       this.hud.toast(`${DISCIPLINE_META[to].name}…`, 1100);
@@ -585,6 +620,121 @@ export class Game {
       this.hud.toast(`Équipé : ${item.name}`, 2200);
     }
     this.refreshMenu();
+  }
+
+  /** Achat / equipement d'un element d'apparence (onglet Tenues). */
+  handleLook(id: string): void {
+    const it = lookItem(id);
+    if (!it) return;
+    if (!this.progress.isLookOwned(id)) {
+      const res = this.progress.buyLook(id);
+      if (!res.ok) {
+        this.hud.toast(res.reason ?? 'Tenue indisponible', 2800);
+        this.refreshMenu();
+        return;
+      }
+      this.hud.toast(`Acheté : ${it.name}`, 2000);
+    }
+    if (this.progress.equipLook(id)) {
+      applyLook(this);
+      this.hud.toast(`Équipé : ${it.name}`, 2000);
+    }
+    this.refreshMenu();
+    this.syncLookPreview();
+  }
+
+  /** Met a jour l'apercu 3D du menu (tenue equipee, discipline affichee). */
+  syncLookPreview(): void {
+    this.lookPreview.setLook(resolveLook(this.progress.lookEquipped()));
+    this.lookPreview.setDiscipline(this.menu.lookDisc);
+    this.lookPreview.setEquipment(this.equip);
+    this.lookPreview.render(0.016);
+  }
+
+  /** Obstacle pour la camera : terrain, batiments, pylones, arbres et rochers. */
+  camBlocked(x: number, y: number, z: number): boolean {
+    if (y < this.terrain.heightAt(x, z) + 0.5) return true;
+    // Batiments : boite orientee + debord des toits et auvents.
+    for (const b of this.buildingDefs) {
+      if (y > b.top + 1.0 || y < b.base - 1) continue;
+      const dx = x - b.x;
+      const dz = z - b.z;
+      const c = Math.cos(b.rot);
+      const s = Math.sin(b.rot);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      if (Math.abs(lx) < b.w / 2 + 1.3 && Math.abs(lz) < b.d / 2 + 2.0) return true;
+    }
+    for (const l of this.lifts) {
+      // Pylones.
+      for (const t of l.towers) {
+        const dx = x - t.x;
+        const dz = z - t.z;
+        if (dx * dx + dz * dz < 7.3 && y > t.baseY - 1 && y < t.topY + 1.5) return true;
+      }
+      // Gares : meme volume que la structure visible (toit compris).
+      const big = l.kind === 'gondola' || l.kind === 'cablecar' || l.kind === 'funicular';
+      const W = big ? 13 : l.kind === 'chairlift' ? 9 : l.kind === 'drag' ? 6 : 4.2;
+      const D = big ? 9 : l.kind === 'chairlift' ? 7 : l.kind === 'drag' ? 5 : 3.2;
+      const H = l.kind === 'cablecar' ? 9.5 : big ? 7.5 : l.kind === 'chairlift' ? 5.4 : l.kind === 'drag' ? 4.2 : 2.4;
+      for (const st of [l.bottom, l.top]) {
+        const dx = x - st.x;
+        const dz = z - st.z;
+        if (dx * dx + dz * dz > (W + D + 8) * (W + D + 8)) continue;
+        const c = Math.cos(st.yaw);
+        const s = Math.sin(st.yaw);
+        const lx = dx * c - dz * s;
+        const lz = dx * s + dz * c;
+        const ay = y - st.y;
+        // Toit (debord compris).
+        if (Math.abs(lx) < W / 2 + 1.1 && Math.abs(lz) < D / 2 + 1.0 && ay > H - 0.2 && ay < H + 1.9) return true;
+        if (ay < 0.2 || ay > H) continue;
+        // Mur du fond et murs lateraux ; le cote aval (+z local) reste ouvert (quai d'embarquement).
+        if (Math.abs(lx) < W / 2 + 0.2 && lz < -D / 2 + 0.8 && lz > -D / 2 - 0.4) return true;
+        if (Math.abs(lz) < D / 2 + 0.2 && Math.abs(lx) > W / 2 - 0.8 && Math.abs(lx) < W / 2 + 0.5) return true;
+      }
+    }
+    return !!this.props.probe(x, z, y, 0.35);
+  }
+
+  /** Suivi de progression : sauts, distance parcourue, pistes decouvertes. */
+  private trackRun(v: RigState, dt: number): void {
+    if (v.jumps < this.lastJumps) this.lastJumps = v.jumps;
+    if (v.jumps > this.lastJumps) {
+      const d = v.jumps - this.lastJumps;
+      this.lastJumps = v.jumps;
+      trackMetric(this, 'jumps', d);
+    }
+    if (v.distance < this.lastDist) {
+      this.lastDist = v.distance;
+      this.pendingDist = 0;
+    }
+    const dd = v.distance - this.lastDist;
+    this.lastDist = v.distance;
+    if (v.mode === 'ground' && dd > 0 && dd < 60) {
+      this.pendingDist += dd;
+      if (this.pendingDist >= 25) {
+        const n = Math.round(this.pendingDist);
+        this.pendingDist = 0;
+        trackMetric(this, 'distance', n);
+      }
+    }
+    const hit = v.mode === 'crashed' ? null : this.trails.trailAt(v.pos.x, v.pos.z, 1.5);
+    if (!hit) {
+      this.trailRun = null;
+      return;
+    }
+    if (!this.trailRun || this.trailRun.id !== hit.trail.id) {
+      this.trailRun = { id: hit.trail.id, dist: 0, done: false };
+    }
+    if (this.trailRun.done) return;
+    this.trailRun.dist += Math.max(0, dd);
+    if (this.trailRun.dist >= 40 || (this.trailRun.dist > 0 && dt < 0.2 && this.trailRun.dist >= 40)) {
+      this.trailRun.done = true;
+      const res = this.progress.discoverTrail(hit.trail.id, v.maxSpeed);
+      if (res.first) this.hud.toast(`Piste découverte : ${hit.trail.name} · +${res.xp} XP`, 2400);
+      trackMetric(this, 'trails', 1);
+    }
   }
 
   handleRebind(d: DisciplineId, code: string): void {
