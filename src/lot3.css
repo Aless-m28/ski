@@ -1156,8 +1156,17 @@ body.joystick-right .touch-buttons { align-items: end; }
     text-overflow: ellipsis;
   }
   /* 320 px : aucun texte tronqué sur le HUD de zone. */
+  .trail-card.offpiste .offpiste-chip,
   .trail-card .offpiste-chip {
     display: none;
+  }
+  .trail-name {
+    font-size: 16px;
+  }
+  .hud-status .hud-chip {
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 8.5px;
   }
   .hud-activity {
     width: calc(100% - 26px);
