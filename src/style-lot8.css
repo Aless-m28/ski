@@ -389,3 +389,41 @@ body.touch #toast {
     padding: 10px 12px;
   }
 }
+
+/* Tres petits ecrans (moins de 340 px de large) : l'infobulle reste au-dessus
+   des commandes tactiles et ne recouvre ni le joystick ni les boutons. */
+@media (max-width: 340px) {
+  body.touch .hud-hint {
+    bottom: auto;
+    top: 96px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: 92vw;
+    width: max-content;
+    font-size: 10px;
+    line-height: 1.22;
+    padding: 3px 8px;
+    border-radius: 8px;
+  }
+  body.touch .hud-gps {
+    display: none;
+  }
+  body.touch .hud-speed {
+    top: 96px;
+  }
+  body.touch .hud-minimap {
+    top: 70px;
+    transform: scale(0.58);
+  }
+  body.touch .hud-lift,
+  body.touch .hud-dest {
+    top: 62px;
+    font-size: 10.5px;
+    padding: 4px 8px;
+  }
+  body.touch #toast {
+    bottom: 168px;
+    font-size: 11px;
+  }
+}

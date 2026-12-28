@@ -63,6 +63,16 @@ export class Minimap {
       y: R + ((z - m.z) / this.span) * S,
     });
     const inside = (p: { x: number; y: number }, pad = 14): boolean => Math.hypot(p.x - R, p.y - R) < R - pad;
+    // Anti-chevauchement des noms : chaque etiquette reserve son rectangle.
+    const placed: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+    const free = (x0: number, y0: number, x1: number, y1: number): boolean => {
+      for (const r of placed) {
+        if (x0 < r.x1 && x1 > r.x0 && y0 < r.y1 && y1 > r.y0) return false;
+      }
+      return true;
+    };
+    /** Noms seulement pour les elements proches du joueur (lisibilite a 140 px). */
+    const labelNear = this.span * 0.3;
     if (this.map.layers.lifts) {
       ctx.save();
       for (const l of this.map.lifts) {
@@ -81,11 +91,16 @@ export class Minimap {
         ctx.stroke();
         ctx.setLineDash([]);
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        if (!inside(mid, 26)) continue;
-        const short = l.name.length > 18 ? `${l.name.slice(0, 17)}…` : l.name;
-        ctx.font = '600 9.5px system-ui, sans-serif';
+        // Nom affiche seulement si la remontee est proche du joueur (zoom / proximite).
+        const dLift = Math.max(Math.hypot(l.bottom.x - m.x, l.bottom.z - m.z), Math.hypot(l.top.x - m.x, l.top.z - m.z));
+        if (!inside(mid, 26) || dLift > labelNear * 1.6) continue;
+        const short = l.name.length > 14 ? `${l.name.slice(0, 13)}…` : l.name;
+        ctx.font = '600 8.5px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(short).width;
+        if (!free(mid.x - tw / 2 - 2, mid.y - 7, mid.x + tw / 2 + 2, mid.y + 5)) continue;
+        placed.push({ x0: mid.x - tw / 2 - 2, y0: mid.y - 7, x1: mid.x + tw / 2 + 2, y1: mid.y + 5 });
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(6, 16, 30, 0.92)';
         ctx.strokeText(short, mid.x, mid.y - 1);
@@ -116,10 +131,16 @@ export class Minimap {
         ctx.closePath();
         ctx.fillStyle = '#ffcf7a';
         ctx.fill();
-        const short = r.name.length > 20 ? `${r.name.slice(0, 19)}…` : r.name;
-        ctx.font = '700 10px system-ui, sans-serif';
+        // Nom de station : seulement si proche et sans chevauchement.
+        const dSt = Math.hypot(r.x - m.x, r.z - m.z);
+        if (dSt > labelNear * 2.2) continue;
+        const short = r.name.length > 16 ? `${r.name.slice(0, 15)}…` : r.name;
+        ctx.font = '700 9px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
+        const twS = ctx.measureText(short).width;
+        if (!free(p.x - twS / 2 - 2, p.y + 9, p.x + twS / 2 + 2, p.y + 22)) continue;
+        placed.push({ x0: p.x - twS / 2 - 2, y0: p.y + 9, x1: p.x + twS / 2 + 2, y1: p.y + 22 });
         ctx.lineWidth = 3.2;
         ctx.strokeStyle = 'rgba(6, 16, 30, 0.94)';
         ctx.strokeText(short, p.x, p.y + 10);
