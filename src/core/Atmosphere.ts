@@ -107,12 +107,17 @@ export function updateAtmosphere(g: Game, dt: number): void {
     crashes: v.crashes,
     jumps: v.jumps,
   });
+  // Reglages ouverts : la cadence et le resultat du test de performance se mettent
+  // a jour en direct (le HUD de jeu n'est pas execute en pause).
+  if (g.menu.visible) g.menu.setPerf(g.perf.fps, g.perf.testRunning, g.perf.testRemaining, g.perf.test);
 }
 
 /** Neige effective au sol : la neige fraiche transforme la glisse. */
 export function effectiveSnow(g: Game, base: SnowType): SnowType {
   return snowForWeather(base, g.weather.snap.fresh);
 }
+
+// ------------------------------------------------------------------ rappels du menu
 
 export function weatherAuto(g: Game, auto: boolean): void {
   const wd = g.settings.data.weather;
