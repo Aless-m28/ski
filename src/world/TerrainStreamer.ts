@@ -29,7 +29,7 @@ export interface Quality {
 /** Zones a damer (snowparks, pistes de luge / snowmobile) pour le rendu "corduroy". */
 export interface GroomExtras {
   areas?: Array<{ x: number; z: number; r: number; kind: string }>;
-  tracks?: Array<{ points: Array<{ x: number; z: number }>; closed?: boolean; discipline?: string }>;
+  tracks?: Array<{ points: Array<{ x: number; z: number }>; closed?: boolean; discipline?: string; halfWidth?: number }>;
 }
 
 /** Resolution d'une tuile : SEG x SEG quads. */
@@ -42,6 +42,8 @@ const MAX_ROCKS_PER_TILE = 140;
 /** En dessous de cette distance (bord de tuile), les arbres utilisent le LOD proche. */
 const TREE_NEAR_DIST = 170;
 const ROCK_NEAR_DIST = 260;
+/** Cellule de la grille spatiale des segments dames (m). */
+const GROOM_CELL = 64;
 
 interface TileSpec {
   level: number;
@@ -136,6 +138,7 @@ export class TerrainStreamer {
   private readonly detailNoise = new Noise2D(WORLD.seed + 4242);
   private groomZones: GroomZone[] = [];
   private groomSegs: GroomSeg[] = [];
+  private readonly groomGrid = new Map<number, GroomSeg[]>();
   private sparkleRef: { value: number } | null = null;
   private time = 0;
   private lastX = Infinity;
@@ -306,11 +309,30 @@ export class TerrainStreamer {
         const dz = b.z - a.z;
         const len2 = dx * dx + dz * dz;
         if (len2 < 1) continue;
-        segs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, dx, dz, inv: 1 / len2, r: t.discipline === 'sled' ? 5 : 7 });
+        segs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, dx, dz, inv: 1 / len2, r: t.halfWidth ?? (t.discipline === 'sled' ? 5 : 7) });
       }
     }
     this.groomZones = zones;
     this.groomSegs = segs;
+    // Grille spatiale des segments (cellule 64 m) : indispensable avec 250+ pistes.
+    this.groomGrid.clear();
+    for (const sg of segs) {
+      const x0 = Math.floor((Math.min(sg.ax, sg.bx) - sg.r) / GROOM_CELL);
+      const x1 = Math.floor((Math.max(sg.ax, sg.bx) + sg.r) / GROOM_CELL);
+      const z0 = Math.floor((Math.min(sg.az, sg.bz) - sg.r) / GROOM_CELL);
+      const z1 = Math.floor((Math.max(sg.az, sg.bz) + sg.r) / GROOM_CELL);
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let gz = z0; gz <= z1; gz++) {
+          const key2 = gx * 100003 + gz;
+          let cell = this.groomGrid.get(key2);
+          if (!cell) {
+            cell = [];
+            this.groomGrid.set(key2, cell);
+          }
+          cell.push(sg);
+        }
+      }
+    }
     if (!rebuild) return;
     for (const [key, tile] of this.tiles) {
       tile.dispose(this.group);
@@ -323,12 +345,15 @@ export class TerrainStreamer {
   /** Poids de damage (0..1) au point (x, z). */
   private groomAt(x: number, z: number): number {
     let w = 0;
-    for (const s of this.groomSegs) {
-      const t = clamp(((x - s.ax) * s.dx + (z - s.az) * s.dz) * s.inv, 0, 1);
-      const px = s.ax + s.dx * t;
-      const pz = s.az + s.dz * t;
-      const d = Math.hypot(x - px, z - pz);
-      if (d < s.r) w = Math.max(w, 1 - smoothstep(s.r * 0.55, s.r, d));
+    const cell = this.groomGrid.get(Math.floor(x / GROOM_CELL) * 100003 + Math.floor(z / GROOM_CELL));
+    if (cell) {
+      for (const s of cell) {
+        const t = clamp(((x - s.ax) * s.dx + (z - s.az) * s.dz) * s.inv, 0, 1);
+        const px = s.ax + s.dx * t;
+        const pz = s.az + s.dz * t;
+        const d = Math.hypot(x - px, z - pz);
+        if (d < s.r) w = Math.max(w, 1 - smoothstep(s.r * 0.55, s.r, d));
+      }
     }
     for (const zn of this.groomZones) {
       const d = Math.hypot(x - zn.x, z - zn.z);
@@ -721,7 +746,7 @@ export class TerrainStreamer {
         if (s === 0) color.setRGB(k * 0.9, k * 0.98, k * 0.95); // epicea : vert bleute
         else if (s === 1) color.setRGB(k * 0.95, k * 1.02, k * 0.92); // sapin
         else if (s === 2) color.setRGB(k * 0.92, k, k * 0.96); // pin
-        else if (s === 3) color.setRGB(k * (1.0 + 0.04 * v), k * (0.96 + 0.03 * v), k * 0.9); // meleze
+        else if (s === 3) color.setRGB(k * 0.98, k * 0.94, k * 0.87); // meleze : paille pale, neutre
         else color.setRGB(k, k * 0.98, k * 0.96); // arbre nu
         mesh.setColorAt(i, color);
       }
