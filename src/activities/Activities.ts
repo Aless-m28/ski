@@ -131,6 +131,52 @@ function startAbove(hf: Heightfield, x: number, z: number, yaw: number, maxBack 
   return fallback;
 }
 
+/**
+ * Cherche dans un disque un point de depart skiable (pente 12-32°) dont la descente
+ * donne un parcours complet de portes (trace qui descend, portes franchissables).
+ * Renvoie le meilleur candidat le plus proche du centre.
+ */
+function findFreeRun(
+  hf: Heightfield,
+  cx: number,
+  cz: number,
+  radius: number,
+  offsets: Array<[number, number]>,
+  r: number,
+): { x: number; z: number; yaw: number; gates: Gate[] } | null {
+  let best: { x: number; z: number; yaw: number; gates: Gate[] } | null = null;
+  let bestScore = Infinity;
+  for (let dz = -radius; dz <= radius; dz += 16) {
+    for (let dx = -radius; dx <= radius; dx += 16) {
+      const dd = Math.hypot(dx, dz);
+      if (dd > radius) continue;
+      const x = cx + dx;
+      const z = cz + dz;
+      const n = hf.normalAt(x, z);
+      const slope = (Math.acos(Math.max(-1, Math.min(1, n.y))) * 180) / Math.PI;
+      if (slope < 12 || slope > 32) continue;
+      const d = downhillAt(hf, x, z);
+      if (d.slope < 0.15) continue;
+      const gates = descentGates(hf, x, z, d.yaw, offsets, r, 34);
+      if (gates.length < offsets.length) continue;
+      const drop = hf.heightAt(x, z) - hf.heightAt(gates[gates.length - 1].x, gates[gates.length - 1].z);
+      if (drop < 30) continue;
+      let steep = false;
+      for (const g of gates) {
+        const gn = hf.normalAt(g.x, g.z);
+        if ((Math.acos(Math.max(-1, Math.min(1, gn.y))) * 180) / Math.PI > 42) steep = true;
+      }
+      if (steep) continue;
+      const score = dd + Math.abs(slope - 22) * 2;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x, z, yaw: d.yaw, gates };
+      }
+    }
+  }
+  return best;
+}
+
 /** Construit les activites a partir des sites du monde (deterministe). */
 export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn: SpawnPoint): ActivityDef[] {
   const acts: ActivityDef[] = [];
@@ -192,7 +238,11 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
     const area = features.areas.find((a) => a.id === 'freeride-bois') ?? features.areas[0];
     const dFr = downhillAt(hf, area.x, area.z);
     const yawFr = dFr.slope > 0.08 ? dFr.yaw : head;
-    const stFr = startAbove(hf, area.x, area.z, yawFr);
+    // Depart cherche dans la zone : pente skiable (12-32°) et descente continue sur 112 m.
+    const freeOffsets: Array<[number, number]> = [[24, 0], [46, 3], [68, -3], [90, 3], [112, 0]];
+    const fr = findFreeRun(hf, area.x, area.z, area.r, freeOffsets, 12);
+    const stFr = fr ? { x: fr.x, z: fr.z } : startAbove(hf, area.x, area.z, yawFr);
+    const yawFr2 = fr ? fr.yaw : yawFr;
     const sx = stFr.x;
     const sz = stFr.z;
     acts.push({
@@ -201,8 +251,8 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       name: 'Freeride — Bois du Valmont',
       description: '5 portes en hors-piste, entre les sapins.',
       kind: 'gates',
-      site: { x: sx, z: sz, yaw: yawFr },
-      gates: descentGates(hf, sx, sz, yawFr, [[24, 0], [46, 7], [68, -6], [90, 5], [112, 0]], 10),
+      site: { x: sx, z: sz, yaw: yawFr2 },
+      gates: fr ? fr.gates : descentGates(hf, sx, sz, yawFr2, freeOffsets, 12),
       target: 0,
       timeLimit: 120,
       credits: 160,
@@ -236,22 +286,32 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       timeLimit: 80,
       credits: 200,
     });
-    acts.push({
-      id: 'sb-rails',
-      discipline: 'snowboard',
-      name: 'Rails du Valmont',
-      description: 'Glissez sur les deux rails puis passez la porte de sortie.',
-      kind: 'gates',
-      site: { x: (rail1.x + rail2.x) / 2 - fx * 30, z: (rail1.z + rail2.z) / 2 - fz * 30, yaw },
-      gates: [
-        groundGate(hf, rail1.x, rail1.z, 5),
-        groundGate(hf, rail2.x, rail2.z, 5),
-        groundGate(hf, (rail1.x + rail2.x) / 2 + fx * 24, (rail1.z + rail2.z) / 2 + fz * 24, 8),
-      ],
-      target: 0,
-      timeLimit: 70,
-      credits: 200,
-    });
+    {
+      // Les rails sont en bas du park, sur une pente raide : le depart se trouve au-dessus
+      // des rails, dans l'axe de la pente (et non dans l'axe du park).
+      const rx = (rail1.x + rail2.x) / 2;
+      const rz = (rail1.z + rail2.z) / 2;
+      const dRail = downhillAt(hf, rx, rz);
+      const yawRail = dRail.slope > 0.1 ? dRail.yaw : yaw;
+      const stRail = startAbove(hf, rx, rz, yawRail, 160);
+      const exitGates = descentGates(hf, rx, rz, yawRail, [[30, 0], [54, 6]], 9);
+      acts.push({
+        id: 'sb-rails',
+        discipline: 'snowboard',
+        name: 'Rails du Valmont',
+        description: 'Glissez sur les deux rails puis passez la porte de sortie.',
+        kind: 'gates',
+        site: { x: stRail.x, z: stRail.z, yaw: yawRail },
+        gates: [
+          groundGate(hf, rail1.x, rail1.z, 6),
+          groundGate(hf, rail2.x, rail2.z, 6),
+          ...exitGates.map((g) => ({ ...g, r: 9 })),
+        ],
+        target: 0,
+        timeLimit: 70,
+        credits: 200,
+      });
+    }
     acts.push({
       id: 'sb-tricks',
       discipline: 'snowboard',
@@ -269,14 +329,15 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
   const hp = features.ramps.find((r) => r.id === 'halfpipe-1');
   if (hp) {
     const f = { x: Math.sin(hp.rot), z: Math.cos(hp.rot) };
+    // Le halfpipe monte dans le sens +f : la descente se fait du haut (+f) vers le bas (-f).
     acts.push({
       id: 'sb-halfpipe',
       discipline: 'snowboard',
       name: 'Halfpipe du Valmont',
       description: '5 portes le long du halfpipe : enchaînez les murs.',
       kind: 'gates',
-      site: { x: hp.x - f.x * (hp.length / 2 + 12), z: hp.z - f.z * (hp.length / 2 + 12), yaw: hp.rot },
-      gates: [-14, -4, 6, 16, 24].map((a) => groundGate(hf, hp.x + f.x * a, hp.z + f.z * a, 7)),
+      site: { x: hp.x + f.x * (hp.length / 2 + 14), z: hp.z + f.z * (hp.length / 2 + 14), yaw: hp.rot + Math.PI },
+      gates: [24, 16, 6, -4, -14].map((a) => groundGate(hf, hp.x + f.x * a, hp.z + f.z * a, 8)),
       target: 0,
       timeLimit: 90,
       credits: 220,
@@ -406,7 +467,7 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       id: 'pg-distance',
       discipline: 'paraglider',
       name: 'Vol longue distance',
-      description: 'Parcourez 1 500 m en vol depuis le décollage.',
+      description: 'Parcourez 1 500 m en vol depuis le décollage : le thermal du Valmont permet de reprendre de l’altitude avant de partir dans la vallée.',
       kind: 'distance',
       site: { x: siteX, z: siteZ, yaw: siteYaw },
       gates: [],
@@ -414,13 +475,30 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       timeLimit: 420,
       credits: 240,
     });
+    // Les anneaux suivent le vrai chemin de vol : descente vers le thermal du Valmont,
+    // montee dans la colonne, puis sortie plein cap dans la vallee (cap 5,24 rad).
     const rings: Gate[] = [];
-    for (let i = 1; i <= 5; i++) {
-      const d = 120 + i * 95;
-      const lat = Math.sin(i * 1.3) * 22;
-      const x = siteX + fgx * d - fgz * lat;
-      const z = siteZ + fgz * d + fgx * lat;
-      rings.push({ x, y: hf.heightAt(x, z) + 24 + i * 2, z, r: 19, air: true });
+    const therm = features.airCurrents.find((c) => c.strength > 0);
+    if (therm) {
+      const dT = Math.hypot(therm.x - pg.x, therm.z - pg.z);
+      for (const f of [0.3, 0.6, 0.9]) {
+        const x = pg.x + fgx * dT * f;
+        const z = pg.z + fgz * dT * f;
+        rings.push({ x, y: Math.max(hf.heightAt(x, z) + 18, pg.y - (dT * f) / 7 - 6), z, r: 19, air: true });
+      }
+      const outYaw = 5.24;
+      for (const [s, alt] of [[180, 2540], [360, 2510], [560, 2480]] as Array<[number, number]>) {
+        const x = therm.x + Math.sin(outYaw) * s;
+        const z = therm.z + Math.cos(outYaw) * s;
+        rings.push({ x, y: Math.max(hf.heightAt(x, z) + 22, alt), z, r: 19, air: true });
+      }
+    } else {
+      for (let i = 1; i <= 5; i++) {
+        const d = 120 + i * 95;
+        const x = siteX + fgx * d;
+        const z = siteZ + fgz * d;
+        rings.push({ x, y: hf.heightAt(x, z) + 24 + i * 2, z, r: 19, air: true });
+      }
     }
     acts.push({
       id: 'pg-course',
@@ -707,7 +785,7 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       id: 'alp-sommet',
       discipline: 'alpinism',
       name: 'Ascension du sommet',
-      description: `Partez du pied de l’itinéraire, grimpez la paroi (piolets) et validez le sommet « ${summitName} ».`,
+      description: `Partez du pied de l’itinéraire, grimpez la paroi (piolets) et validez le sommet « ${summitName} » .`,
       kind: 'summit',
       site: { x: bx, z: bz, yaw: upYaw },
       gates: [],
