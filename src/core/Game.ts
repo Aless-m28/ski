@@ -9,6 +9,9 @@ import { RampField } from '../world/RampField';
 import { FeatureTerrain } from '../world/FeatureTerrain';
 import { PHYS } from '../physics/SkiPhysics';
 import { Input } from '../input/Input';
+import { TouchControls } from '../input/TouchControls';
+import { ContactShadow } from '../render/ContactShadow';
+import { NightLights } from '../render/NightLights';
 import { Sky } from '../render/Sky';
 import { PostFX } from '../render/PostFX';
 import { createSnowTexture } from '../render/Textures';
@@ -96,6 +99,9 @@ export class Game {
   readonly rig: CameraRig;
   readonly player: PlayerView;
   readonly spray: SnowSpray;
+  readonly touch: TouchControls;
+  readonly contactShadow: ContactShadow;
+  readonly nightLights: NightLights;
   readonly weather = new WeatherSim(9);
   readonly perf = new PerfMeter();
   readonly audio = new AudioEngine();
@@ -206,6 +212,12 @@ export class Game {
     this.rig.blocker = (x, y, z) => this.camBlocked(x, y, z);
     this.player = new PlayerView(this.scene, this.terrain);
     this.spray = new SnowSpray(this.scene);
+    this.contactShadow = new ContactShadow(this.scene, this.terrain);
+    this.nightLights = new NightLights(this.scene);
+    this.nightLights.setSites([
+      ...this.resorts.map((r) => ({ x: r.x, y: this.hf.heightAt(r.x, r.z), z: r.z })),
+      ...this.trailRefuges.map((r) => ({ x: r.x, y: r.y, z: r.z })),
+    ]);
     this.featureViews = new WorldFeatureViews(this.scene, this.hf, this.features);
     this.posts = new PostFX(this.renderer, this.scene, this.rig.camera);
     this.weatherFx = new WeatherFx(this.scene);
@@ -247,6 +259,7 @@ export class Game {
     this.applyEquipment();
     applyLook(this);
     this.input = new Input(canvas, this.settings);
+    this.touch = new TouchControls(this.input, { onCycleDiscipline: () => this.cycleDiscipline() });
     this.input.onGamepadChange = (kind, name) => {
       if (kind === 'connected') {
         this.lastPadConnected = true;
@@ -532,7 +545,8 @@ export class Game {
     const left = this.input.actionDown('left');
     const right = this.input.actionDown('right');
     const keySteer = (right ? 1 : 0) - (left ? 1 : 0);
-    const targetSteer = Math.abs(this.input.padSteer) > 0.05 ? this.input.padSteer : keySteer;
+    const vSteer = this.input.virtualSteer;
+    const targetSteer = Math.abs(this.input.padSteer) > 0.05 ? this.input.padSteer : Math.abs(vSteer) > 0.05 ? vSteer : keySteer;
     this.steer = damp(this.steer, clamp(targetSteer, -1, 1), 11, dt);
     const inp = this.frameInput;
     inp.steer = this.steer;
@@ -557,7 +571,9 @@ export class Game {
       this.dm.step(inp, fixed, this.stepCtx);
       const after = this.dm.view();
       let landed: { x: number; z: number } | null = null;
-      if (before.mode === 'flying' && after.mode !== 'flying') {
+      const wasAir =
+        before.mode === 'flying' || (this.dm.current === 'speedriding' && before.mode === 'air');
+      if (wasAir && after.mode !== 'flying' && after.mode !== 'air') {
         landed = { x: before.pos.x, z: before.pos.z };
         landedAt = landed;
       }
@@ -573,6 +589,11 @@ export class Game {
     if (landedAt) this.onFlightLanded(landedAt);
     if (events.length > 0) this.handleActivityEvents(events);
     const v = this.dm.view();
+    // Alpinisme : le sommet est valide en arrivant a pied / en escalade.
+    if (this.dm.current === 'alpinism' && v.mode === 'ground') {
+      const sz = this.features.landingAt(v.pos.x, v.pos.z);
+      if (sz && sz.summit && !this.progress.data.visited.includes(sz.id)) this.onFlightLanded({ x: v.pos.x, z: v.pos.z });
+    }
     if (v.mode === 'crashed' && this.lastRigMode !== 'crashed') this.input.rumble(0.55, 0.3, 220);
     this.lastRigMode = v.mode;
     if (this.lastDisc !== this.dm.current) {
@@ -599,6 +620,8 @@ export class Game {
     else this.player.setTransition(null, null, 0);
     this.player.setAnimInput({ steer: inp.steer, forward: inp.forward, back: inp.back, tuck: inp.tuck, brake: inp.brake, jump: inp.jump });
     this.player.update(this.dm.current, v, dt);
+    this.contactShadow.update(v, dt);
+    this.nightLights.update(time, this.sky.look.night, v.pos.x, v.pos.z);
     const groundSpray = this.dm.current === 'ski' || this.dm.current === 'snowboard' || this.dm.current === 'sled';
     this.spray.update(v, groundSpray && inp.brake, dt, this.terrain);
     this.featureViews.update(time);
@@ -619,6 +642,17 @@ export class Game {
         hint = v.deploy > 0.05 ? 'W — Continuer à courir pour gonfler la voile' : 'W — Courir pour gonfler la voile et décoller';
       } else if (this.dm.current === 'snowmobile' && v.mode === 'ground' && v.speed < 0.5) {
         hint = 'W — Accélérer · S — Frein / marche arrière';
+      } else if (this.dm.current === 'alpinism' && v.mode === 'ground') {
+        const a = this.dm.controllers.alpinism.state as { climbing: boolean; stamina: number };
+        hint = `${a.climbing ? 'W — Grimper prise par prise' : 'W — Marcher vers la voie / le sommet'} · Endurance ${Math.round(a.stamina)} %`;
+      } else if (this.dm.current === 'speedriding' && v.mode === 'air') {
+        hint = 'Espace — Nouvelle prise d’air · posez-vous sur une pente';
+      } else if (this.dm.current === 'speedriding' && v.mode === 'ground' && v.speed < 4) {
+        hint = 'W — Pousser pour prendre de la vitesse, puis Espace pour la prise d’air';
+      } else if (this.dm.current === 'skating' && v.mode === 'ground' && v.speed < 1.4) {
+        hint = 'W — Pousser · A/D — Virages sur carres · Espace — Saut · S/Ctrl — Dérapage';
+      } else if (this.dm.current === 'vtt' && v.mode === 'ground' && v.speed < 1.4) {
+        hint = 'W — Pédaler · A/D — Diriger · Espace — Saut · S/Ctrl — Dérapage';
       } else if (v.mode === 'ground' && v.speed < 1.4 && groundSpray) {
         hint = 'W — Pousser pour démarrer';
       }
@@ -654,6 +688,22 @@ export class Game {
   updateDisciplineHud(): void { updateDisciplineHud(this); }
   updateActivityHud(): void { updateActivityHud(this); }
   updateTrailHud(): void { updateTrailHud(this); }
+  /** Bouton tactile « Disc. » : passe a la discipline suivante disponible. */
+  cycleDiscipline(): void {
+    const id = this.dm.current;
+    const idx = DISCIPLINE_IDS.indexOf(id);
+    for (let k = 1; k <= DISCIPLINE_IDS.length; k++) {
+      const next = DISCIPLINE_IDS[(idx + k) % DISCIPLINE_IDS.length];
+      const chk = this.dm.canSwitch(next);
+      if (chk.ok) {
+        this.trySwitch(next);
+        return;
+      }
+    }
+    const next = DISCIPLINE_IDS[(idx + 1) % DISCIPLINE_IDS.length];
+    const chk = this.dm.canSwitch(next);
+    this.hud.toast(chk.reason ?? 'Changement impossible', 1800);
+  }
   trySwitch(to: DisciplineId): void {
     if (this.phase !== 'playing') return;
     if (this.liftSys.ride()) {
