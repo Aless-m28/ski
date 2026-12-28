@@ -265,6 +265,10 @@ export function buildSnowboardRig(slots: Slots, terrain: TerrainLike): AnimatedM
     dbg.air = air;
   }
 
+  const refreshLook = (): void => {
+    if (slots.look) body.applyLook(slots.look.style);
+  };
+  refreshLook();
   return {
     group,
     slots,
@@ -275,6 +279,7 @@ export function buildSnowboardRig(slots: Slots, terrain: TerrainLike): AnimatedM
     pose(): PoseDebug {
       return { ...dbg };
     },
+    refreshLook,
     update(v: RigState, dt: number) {
       pose(v, dt);
       rig.updateMatrixWorld(true);

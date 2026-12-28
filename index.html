@@ -103,6 +103,8 @@
             <button type="button" data-tab="equipment">Équipement</button>
             <button type="button" data-tab="activities">Activités</button>
             <button type="button" data-tab="trails">Pistes</button>
+            <button type="button" data-tab="looks">Tenues</button>
+            <button type="button" data-tab="progress">Progression</button>
           </div>
           <div class="tab-panel" id="tab-settings">
           <div class="menu-grid">
@@ -167,6 +169,41 @@
             <p class="muted" id="trail-count">—</p>
             <div class="trail-filters" id="trail-filters"></div>
             <div class="trail-list" id="trail-list"></div>
+          </div>
+
+          <div class="tab-panel hidden" id="tab-looks">
+            <div class="looks-wrap">
+              <div class="looks-preview">
+                <canvas id="look-preview" width="360" height="420"></canvas>
+                <div class="looks-disc" id="look-disc"></div>
+              </div>
+              <div class="looks-side">
+                <p class="muted" id="look-credits">Crédits : 0</p>
+                <div class="look-cats" id="look-cats"></div>
+                <div class="look-items" id="look-items"></div>
+                <p class="muted small" id="look-note"></p>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel hidden" id="tab-progress">
+            <div id="prog-head"></div>
+            <div class="prog-grid">
+              <section>
+                <h3>Déblocages</h3>
+                <div id="prog-unlocks"></div>
+              </section>
+              <section>
+                <h3>Collections</h3>
+                <div id="prog-collections"></div>
+                <h3>Records</h3>
+                <div id="prog-records"></div>
+              </section>
+              <section class="span-2">
+                <h3>Objectifs</h3>
+                <div id="prog-objectives"></div>
+              </section>
+            </div>
           </div>
         </div>
       </div>
