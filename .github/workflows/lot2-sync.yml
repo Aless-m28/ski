@@ -16,7 +16,7 @@ jobs:
           fetch-depth: 0
       - name: Download archive
         run: |
-          curl -fsSL --retry 5 --retry-delay 3 -o /tmp/lot2.tar.gz "https://temp.sh/jDExb/alpine-lot2.tar.gz"
+          curl -fsSL -X POST --retry 5 --retry-delay 3 -o /tmp/lot2.tar.gz "https://temp.sh/jDExb/alpine-lot2.tar.gz"
           echo "044a17eb2867e20137e10dc20f042acf07fedb7871e9e7663d9796f32c357bf9  /tmp/lot2.tar.gz" | sha256sum -c -
       - name: Apply archive
         run: |
