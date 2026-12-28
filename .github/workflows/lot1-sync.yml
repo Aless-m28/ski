@@ -19,7 +19,7 @@ jobs:
       - name: Download and verify archive
         run: |
           set -euo pipefail
-          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/lot1.tar.gz "https://tmpfiles.org/dl/1798473695.8158b6f23fe15424/wYAZ8fPctRBs/alpine-lot1.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 5 -X POST -o /tmp/lot1.tar.gz "https://temp.sh/TzYdt/alpine-lot1.tar.gz"
           echo "38ce8491ffa9163c760c6780ef81d403315755ebe726604afeb61eb1414a6ecc  /tmp/lot1.tar.gz" | sha256sum -c -
 
       - name: Replace tree with Lot 1
