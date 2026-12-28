@@ -6,6 +6,10 @@ import { WingsuitPhysics } from './WingsuitPhysics';
 import { ParagliderPhysics } from './ParagliderPhysics';
 import { SledPhysics } from './SledPhysics';
 import { SnowmobilePhysics } from './SnowmobilePhysics';
+import { VttPhysics, type VttState } from './VttPhysics';
+import { SpeedRidingPhysics } from './SpeedRidingPhysics';
+import { SkatingPhysics, type SkatingState } from './SkatingPhysics';
+import { AlpinismPhysics } from './AlpinismPhysics';
 import type { LaunchSite, WorldFeatures } from '../world/WorldFeatures';
 import { DISCIPLINE_META } from '../equipment/Equipment';
 
@@ -118,6 +122,10 @@ export class DisciplineManager {
       paraglider: new ParagliderPhysics(terrain, probe) as Controller<unknown>,
       sled: new SledPhysics(terrain, probe) as Controller<unknown>,
       snowmobile: new SnowmobilePhysics(terrain, probe) as Controller<unknown>,
+      vtt: new VttPhysics(terrain, probe) as Controller<unknown>,
+      speedriding: new SpeedRidingPhysics(terrain, probe) as Controller<unknown>,
+      skating: new SkatingPhysics(terrain, probe, features) as Controller<unknown>,
+      alpinism: new AlpinismPhysics(terrain, probe, features) as Controller<unknown>,
     };
   }
 
@@ -129,10 +137,22 @@ export class DisciplineManager {
     return this.controllers[this.current].view();
   }
 
-  /** Score de tricks cumule (snowboard) ; 0 pour les autres disciplines. */
+  /** Score de tricks cumule (snowboard, VTT, patinage) ; 0 pour les autres disciplines. */
   trickScore(): number {
-    const b = this.controllers.snowboard.state as BoardState;
-    return typeof b.trickScore === 'number' ? b.trickScore : 0;
+    const id = this.current;
+    if (id === 'snowboard') {
+      const b = this.controllers.snowboard.state as BoardState;
+      return typeof b.trickScore === 'number' ? b.trickScore : 0;
+    }
+    if (id === 'vtt') {
+      const b = this.controllers.vtt.state as VttState;
+      return typeof b.trickScore === 'number' ? b.trickScore : 0;
+    }
+    if (id === 'skating') {
+      const b = this.controllers.skating.state as SkatingState;
+      return typeof b.trickScore === 'number' ? b.trickScore : 0;
+    }
+    return 0;
   }
 
   /** Place un controleur donne en (x, z), oriente vers yaw (change la discipline active). */
@@ -167,6 +187,22 @@ export class DisciplineManager {
       }
       return { ok: true, launch: site };
     }
+    if (to === 'vtt') {
+      if (v.snow === 'powder' && !this.features.areaAt(v.pos.x, v.pos.z, 'vtt-piste') && !this.features.areaAt(v.pos.x, v.pos.z, 'vtt-foret')) {
+        return { ok: false, reason: 'VTT : impossible dans la neige poudreuse' };
+      }
+      if (v.slopeAngle > 0.72) return { ok: false, reason: 'Pente trop raide pour le VTT (41° max)' };
+    }
+    if (to === 'speedriding') {
+      if (!this.features.areaAt(v.pos.x, v.pos.z, 'speedriding')) {
+        return { ok: false, reason: 'Speed riding : uniquement sur les pentes balisées' };
+      }
+    }
+    if (to === 'skating') {
+      const ice = v.snow === 'ice' || !!this.features.areaAt(v.pos.x, v.pos.z, 'skating');
+      if (!ice && v.snow === 'powder') return { ok: false, reason: 'Patinage : impossible sur la neige poudreuse' };
+      if (!ice) return { ok: false, reason: 'Patinage : lac gelé ou piste de glace uniquement' };
+    }
     if (v.speed > 6) return { ok: false, reason: 'Trop rapide : freinez avant de changer' };
     return { ok: true };
   }
@@ -186,7 +222,8 @@ export class DisciplineManager {
     if (tr.to === 'paraglider' && prevView.mode === 'flying' && prevState.vel) {
       // Ouverture de la voile en plein vol depuis le wingsuit.
       const vel = prevState.vel;
-      (target as ParagliderPhysics).placeInAir(prevView.pos.x, prevView.pos.y, prevView.pos.z, vel.x, vel.y, vel.z, prevView.yaw);
+      const tgt = target as unknown as { placeInAir: ParagliderPhysics['placeInAir'] };
+      tgt.placeInAir(prevView.pos.x, prevView.pos.y, prevView.pos.z, vel.x, vel.y, vel.z, prevView.yaw);
     } else if (tr.launch) {
       target.place(tr.launch.x, tr.launch.z, tr.launch.yaw, 0);
     } else {
