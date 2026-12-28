@@ -3,6 +3,8 @@ import { downhillAt } from '../world/WorldFeatures';
 import { LiftSystem, LIFT_KIND_LABEL, type LiftDef, type LiftKind } from '../world/Lifts';
 import { DISCIPLINE_META } from '../equipment/Equipment';
 import type { MapDest } from '../ui/Destinations';
+import { trackMetric } from './ProgressionFlow';
+import { announceUnlocks } from './ActivityFlow';
 
 /** Hauteur du joueur au-dessus du sol (m) quand il est sur une remontee. */
 export const LIFT_HANG: Record<LiftKind, number> = {
@@ -29,7 +31,13 @@ export function embarkLift(lift: LiftDef, side: 'bottom' | 'top', g: Game) : voi
     }
     if (g.runner.run) g.stopActivity();
     g.liftSys.start(lift, side);
-    g.hud.toast(`Embarquement : ${lift.name} (${LIFT_KIND_LABEL[lift.kind]}) — E pour descendre`, 2600);
+    const before = g.progress.level();
+    const first = g.progress.rideLift(lift.id);
+    let msg = `Embarquement : ${lift.name} (${LIFT_KIND_LABEL[lift.kind]}) — E pour descendre`;
+    if (first.first) msg += ` · Première remontée : +${first.xp} XP`;
+    if (g.progress.level() > before) msg += ` · Niveau ${g.progress.level()} atteint !` + announceUnlocks(before, g.progress.level());
+    g.hud.toast(msg, 3000);
+    trackMetric(g, 'lifts', 1);
     g.rig.reset();
 }
 

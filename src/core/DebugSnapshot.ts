@@ -33,6 +33,13 @@ export function debugSnapshot(g: Game) : Record<string, unknown> {
       equipmentId: g.equip.equippedItem(g.dm.current).id,
       stats: g.equip.stats(g.dm.current),
       credits: g.progress.data.credits,
+      level: g.progress.level(),
+      xp: g.progress.data.xp,
+      xpInfo: g.progress.levelInfo(),
+      lookEquipped: g.progress.lookEquipped(),
+      lookStyle: g.player.currentLook(),
+      unlocks: { unlocked: g.progress.level() >= 1 ? undefined : null, level: g.progress.level(), objectiveDay: g.progress.data.objectives.day, collected: { trails: Object.keys(g.progress.data.trails).length, lifts: g.progress.data.lifts.length, summits: g.progress.data.summits.length, activities: g.progress.data.activitiesDone.length, recordsBeaten: g.progress.data.recordsBeaten } },
+      cameraClearance: Math.round(g.rig.clearance * 100) / 100,
       canSwitch,
       keys: { ...g.settings.data.keys },
       activity: run
