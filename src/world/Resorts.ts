@@ -1,14 +1,16 @@
 import type { Heightfield, HeightSample } from './Heightfield';
 import type { LiftDef } from './Lifts';
-import type { TrailDef, TrailsNetwork } from './Trails';
-import type { MapDest } from '../ui/Destinations';
 import type { BuildingDef } from './WorldProps';
+import type { TrailDef, TrailsNetwork } from './Trails';
+import { clamp } from './Random';
+import type { MapDest } from '../ui/Destinations';
 
 /**
- * Stations et villages de bord de piste : gare d'embarquement, office de
- * tourisme, hotels, chalets, restaurant, location, ecole de ski, caisses,
- * parking, sapin de Noel, chapelle. Donnees pures (sans Three.js) : le rendu
- * (ResortViews) et les collisions (resortBuildingDefs) lisent les memes objets.
+ * Stations et villages d'Alpine : donnees pures (sans DOM ni Three.js).
+ * Trois sites credibles autour des gares de remontees, avec des batiments
+ * types (gare d'embarquement, office de tourisme, hotels, chalets, restaurant
+ * d'altitude, location de skis, ecole de ski, caisses, parking, sapin de Noel,
+ * terrasse) et quelques refuges en bord de piste.
  */
 
 export type ResortBuildingType =
@@ -22,8 +24,8 @@ export type ResortBuildingType =
   | 'caisses'
   | 'parking'
   | 'sapin'
-  | 'chapelle'
-  | 'terrasse';
+  | 'terrasse'
+  | 'chapelle';
 
 export interface ResortBuilding {
   type: ResortBuildingType;
@@ -31,14 +33,16 @@ export interface ResortBuilding {
   x: number;
   y: number;
   z: number;
+  /** Rotation (rad) : la facade (+z local) regarde la place. */
   rot: number;
   w: number;
   d: number;
   h: number;
-  /** Rayon de collision (cercle englobant). */
+  /** Rayon de collision. */
   r: number;
   base: number;
   top: number;
+  /** false : decor sans collision (sapin, terrasse, parking). */
   collide: boolean;
 }
 
@@ -47,14 +51,26 @@ export interface ResortDef {
   name: string;
   kind: 'station' | 'village';
   tagline: string;
+  /** Centre de la place. */
   x: number;
   y: number;
   z: number;
   radius: number;
   liftIds: string[];
   buildings: ResortBuilding[];
-  /** Point d'arrivee sur la carte : sur la place, degage de tout batiment. */
+  /** Point d'arrivee (teleportation) sur la place. */
   dest: { x: number; z: number; yaw: number };
+}
+
+/** Refuge de bord de piste (chalet + point de reprise). */
+export interface TrailRefuge {
+  name: string;
+  trailId: string;
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  def: BuildingDef;
 }
 
 interface SiteSpec {
@@ -63,8 +79,9 @@ interface SiteSpec {
   kind: 'station' | 'village';
   tagline: string;
   liftId: string;
-  restaurant: string;
+  /** Titres et noms propres au site. */
   hotels: string[];
+  restaurant: string;
   chalets: number;
   chapelle: boolean;
 }
@@ -74,10 +91,10 @@ const SITES: SiteSpec[] = [
     id: 'valmont',
     name: 'Valmont 1650',
     kind: 'station',
-    tagline: 'Station de depart · esplanade, hotels et ecole de ski',
+    tagline: 'Station principale · départ du téléphérique, front de neige',
     liftId: 'tc-belvedere',
-    restaurant: 'Restaurant Le Sommet',
-    hotels: ['Hôtel de la Dent', 'Hôtel des Neiges'],
+    hotels: ['Hôtel du Belvédère', 'Grand Hôtel des Neiges'],
+    restaurant: 'Restaurant d’altitude Le Panorama',
     chalets: 4,
     chapelle: false,
   },
@@ -85,10 +102,10 @@ const SITES: SiteSpec[] = [
     id: 'belvedere',
     name: 'Belvédère',
     kind: 'village',
-    tagline: 'Village de montagne · auberge, chapelle et chalets',
-    liftId: 'tcb-pre-valmont',
-    restaurant: 'Auberge du Belvédère',
-    hotels: ['Grand Hôtel du Belvédère'],
+    tagline: 'Village de montagne · télésiège du Belvédère et télécabine du Pré',
+    liftId: 'ts-belvedere',
+    hotels: ['Hôtel des Crêtes'],
+    restaurant: 'Auberge du Vieux Four',
     chalets: 7,
     chapelle: true,
   },
@@ -96,10 +113,10 @@ const SITES: SiteSpec[] = [
     id: 'cretes',
     name: 'Les Crêtes',
     kind: 'station',
-    tagline: 'Station du télésiège des Crêtes · abord des pistes',
+    tagline: 'Station du télésiège des Crêtes · accès téléski du Bois',
     liftId: 'ts-cretes',
-    restaurant: 'Restaurant des Crêtes',
-    hotels: ['Hôtel des Crêtes'],
+    hotels: ['Hôtel de la Combe', 'Résidence Les Cristaux'],
+    restaurant: 'Restaurant du Col des Crêtes',
     chalets: 4,
     chapelle: false,
   },
@@ -407,93 +424,88 @@ export function resortBuildingDefs(resorts: ResortDef[]): BuildingDef[] {
 
 /** Petit refuge de bord de piste : nom tire de la piste voisine. */
 function refugeName(trail: TrailDef): string {
-  const words = trail.name.split('—');
-  const label = (words[1] ?? trail.name).trim();
-  return `Refuge — ${label}`;
+  const part = trail.name.split(' — ')[1] ?? trail.name;
+  const words = part.split(' ');
+  let w = words[words.length - 1] ?? 'Combe';
+  if (/^(de|du|des|d|l|la|le|les)$/i.test(w) && words.length > 1) w = words[words.length - 2] + ' ' + w;
+  return `Refuge — ${w.charAt(0).toUpperCase()}${w.slice(1)}`;
 }
 
-export interface TrailRefuge {
-  name: string;
-  trailId: string;
-  x: number;
-  y: number;
-  z: number;
-  rot: number;
-  def: BuildingDef;
-}
+/** Nombre de refuges de bord de piste construits. */
+export const TRAIL_REFUGE_COUNT = 9;
 
 /**
- * Refuges de bord de piste : un chalet de pierre sur le cote de quelques
- * pistes, pose au point le plus plat a environ 7 m de la trace. Point de
- * reprise E.
+ * Refuges en bord de piste : un chalet regulierement reparti parmi les pistes
+ * eligibles (longues, damees / bleues / rouges). On essaie plusieurs points le
+ * long de la trace et les deux cotes, et on retient le terrain le plus doux.
  */
-export function buildTrailRefuges(hf: Heightfield, trails: TrailsNetwork): TrailRefuge[] {
-  const list = trails.all();
-  const picks: TrailDef[] = [];
-  const minLen = 380;
-  const target = 9;
-  for (let i = 0; i < list.length && picks.length < target; i += Math.max(1, Math.floor(list.length / target))) {
-    const t = list[i];
-    if (t.length < minLen || t.difficulty === 'yellow') continue;
-    if (picks.some((p) => Math.hypot(p.start.x - t.start.x, p.start.z - t.start.z) < 260)) continue;
-    picks.push(t);
-  }
+export function buildTrailRefuges(hf: Heightfield, net: TrailsNetwork): TrailRefuge[] {
   const out: TrailRefuge[] = [];
-  for (const t of picks) {
-    // Cote alternatif pour repartir le long de la trace.
-    const k = Math.floor(t.points.length * 0.55);
-    let best: { x: number; z: number; y: number; rot: number; ok: boolean } | null = null;
-    for (let off = 0; off < t.points.length; off += 3) {
-      const idx = (k + off) % t.points.length;
-      const p = t.points[idx];
-      const nx = p.nx;
-      const nz = p.nz;
+  const used = new Set<string>();
+  const W = 7.5;
+  const D = 8.5;
+  const eligible = net.trails.filter((t) => t.length > 330 && (t.type === 'groomed' || t.type === 'mogul' || t.difficulty === 'blue' || t.difficulty === 'red'));
+  const step = Math.max(1, Math.floor(eligible.length / (TRAIL_REFUGE_COUNT * 2)));
+  for (let i = 3; i < eligible.length && out.length < TRAIL_REFUGE_COUNT; i += step) {
+    const t = eligible[i];
+    let best: { x: number; y: number; z: number; rot: number; slope: number } | null = null;
+    for (const frac of [0.45, 0.55, 0.35, 0.65, 0.25, 0.75]) {
+      const k = clamp(Math.floor(t.points.length * frac), 1, t.points.length - 2);
+      const p = t.points[k];
+      const q = t.points[k + 1];
+      const dx = q.x - p.x;
+      const dz = q.z - p.z;
+      const dl = Math.hypot(dx, dz) || 1;
+      // Perpendiculaire a la trace, puis on essaie les deux cotes.
+      const px = dz / dl;
+      const pz = -dx / dl;
       for (const side of [1, -1]) {
-        for (const dist of [7, 10]) {
-          const x = p.x + nx * side * dist;
-          const z = p.z + nz * side * dist;
-          const g = groundAt(hf, x, z);
-          if (!g.ok || g.slope > 0.2) continue;
-          if (trails.trailAt(x, z, 1)) continue;
-          let blocked = false;
-          for (const r of out) if (Math.hypot(r.x - x, r.z - z) < 120) blocked = true;
-          if (blocked) continue;
-          const score = -g.slope;
-          if (!best || score > best.y) best = { x, z, y: g.y, rot: Math.atan2(-nx * side, -nz * side), ok: score > -9 };
-        }
+        const off = t.width / 2 + 8.5;
+        const x = p.x + px * side * off;
+        const z = p.z + pz * side * off;
+        const g = groundAt(hf, x, z);
+        // Le soubassement en pierre descend profondement : un terrain pentu est tolere.
+        if (!g.ok || g.slope > 0.85) continue;
+        if (out.some((r) => Math.hypot(r.x - x, r.z - z) < 150)) continue;
+        if (!best || g.slope < best.slope) best = { x, y: g.y, z, rot: Math.atan2(p.x - x, p.z - z), slope: g.slope };
       }
-      if (best) break;
+      if (best && best.slope < 0.32) break;
     }
     if (!best) continue;
-    const name = refugeName(t);
-    const def: BuildingDef = {
+    let name = refugeName(t);
+    if (used.has(name)) name = `${name} (${out.length + 1})`;
+    used.add(name);
+    const r = Math.hypot(W, D) * 0.42;
+    out.push({
       name,
+      trailId: t.id,
       x: best.x,
       y: best.y,
       z: best.z,
       rot: best.rot,
-      w: 7.5,
-      d: 6,
-      h: 4.2,
-      r: 4.6,
-      base: best.y - 2.2,
-      top: best.y + 7.4,
-    };
-    out.push({ name, trailId: t.id, x: best.x, y: best.y, z: best.z, rot: best.rot, def });
+      def: { name, x: best.x, y: best.y, z: best.z, rot: best.rot, w: W, d: D, h: 4.2, r, base: best.y - 6, top: best.y + 4.2 + 3.4 },
+    });
   }
   return out;
 }
 
-/** Station la plus proche dans un rayon donne. */
-export function resortAt(resorts: ResortDef[], x: number, z: number, maxDist = 80): ResortDef | null {
+/** Distance au centre d'une station (pour les PNJ et le HUD). */
+export function resortAt(resorts: ResortDef[], x: number, z: number, margin = 0): ResortDef | null {
   let best: ResortDef | null = null;
-  let bestD = maxDist;
+  let bd = Infinity;
   for (const r of resorts) {
     const d = Math.hypot(r.x - x, r.z - z);
-    if (d < bestD) {
-      bestD = d;
+    if (d < r.radius + margin && d < bd) {
+      bd = d;
       best = r;
     }
   }
   return best;
+}
+
+/** Borne une position autour de la place (utilitaire de placement). */
+export function clampToResort(r: ResortDef, x: number, z: number): { x: number; z: number } {
+  const dx = clamp(x - r.x, -r.radius, r.radius);
+  const dz = clamp(z - r.z, -r.radius, r.radius);
+  return { x: r.x + dx, z: r.z + dz };
 }

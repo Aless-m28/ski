@@ -99,12 +99,11 @@ describe('stations, villages et refuges', () => {
       expect(r.name.startsWith('Refuge — ')).toBe(true);
       expect(names.has(r.name)).toBe(false);
       names.add(r.name);
-      expect(t).toBeTruthy();
-      const tr = trails.get(r.trailId)!;
-      expect(tr).not.toBeNull();
+      const t = trails.get(r.trailId);
+      expect(t).not.toBeNull();
       // Le refuge est en bord de piste : a moins de 30 m de la trace.
       let best = Infinity;
-      for (const p of tr.points) best = Math.min(best, Math.hypot(p.x - r.x, p.z - r.z));
+      for (const p of t!.points) best = Math.min(best, Math.hypot(p.x - r.x, p.z - r.z));
       expect(best).toBeLessThan(30);
       expect(r.def.name).toBe(r.name);
       expect(r.def.r).toBeGreaterThan(3);
