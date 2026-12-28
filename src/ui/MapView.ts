@@ -2,8 +2,8 @@ import type { Heightfield } from '../world/Heightfield';
 import { WORLD } from '../world/WorldConfig';
 import { clamp } from '../world/Random';
 import type { DestKind, LiftLike, MapDest } from './Destinations';
-import { buildMapBase, MAP_SIZE } from './MapBase';
-import { drawTrailHi, ensureTrailLayer } from './MapLayers';
+import { buildMapBase, buildMapLabels, MAP_SIZE } from './MapBase';
+import { drawTrailHi, ensureTrailLayer, drawStationsOverlay } from './MapLayers';
 import { DIFFICULTY_META, DIFFICULTY_ORDER, TRAIL_TYPE_LABEL, TRAIL_TYPES, type TrailDef, type TrailDifficulty, type TrailType } from '../world/Trails';
 import type { ResortDef } from '../world/Resorts';
 
@@ -71,6 +71,8 @@ export class MapView {
   private readonly posEl = el('map-pos');
   private readonly ctx: CanvasRenderingContext2D;
   private base: HTMLCanvasElement | null = null;
+  /** Copie avec annotations fixes (noms des massifs, echelle, nord) pour la vue globale. */
+  private labeledBase: HTMLCanvasElement | null = null;
   private marker: MarkerData | null = null;
 
   private dests: MapDest[] = [];
@@ -244,7 +246,7 @@ export class MapView {
     if (this.visible) this.draw();
   }
 
-  /** Image de fond de la carte (pour la mini-carte), construite au besoin. */
+  /** Image de fond de la carte (relief pur, pour la mini-carte), construite au besoin. */
   baseCanvas(): HTMLCanvasElement {
     if (!this.base) this.base = buildMapBase(this.hf);
     return this.base;
@@ -258,6 +260,7 @@ export class MapView {
 
   open(): void {
     if (!this.base) this.base = buildMapBase(this.hf);
+    if (!this.labeledBase) this.labeledBase = buildMapLabels(this.base);
     this.root.classList.remove('hidden');
     this.visible = true;
     this.renderList();
@@ -954,11 +957,13 @@ export class MapView {
     const ox = MAP_SIZE / 2 - this.cx * z;
     const oy = MAP_SIZE / 2 - this.cy * z;
     ctx.setTransform(z, 0, 0, z, ox, oy);
-    if (this.base) {
+    // Fond haute definition (2048 px) dessine dans le repere logique (0..MAP_SIZE).
+    // En zoom, uniquement le relief pur : les annotations fixes grossiraient avec lui.
+    const bg = z > 1.4 && this.base ? this.base : this.labeledBase ?? this.base;
+    if (bg) {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      // Fond haute definition (2048 px) dessine dans le repere logique (0..MAP_SIZE).
-      ctx.drawImage(this.base, 0, 0, MAP_SIZE, MAP_SIZE);
+      ctx.drawImage(bg, 0, 0, MAP_SIZE, MAP_SIZE);
     }
     // Cadre : domaine.
     ctx.strokeStyle = 'rgba(255,255,255,0.5)';
@@ -966,7 +971,7 @@ export class MapView {
     ctx.strokeRect(1, 1, MAP_SIZE - 2, MAP_SIZE - 2);
 
     const vr = this.viewRect();
-    // Calques : remontees, pistes, stations (mis en cache, haute definition en zoom).
+    // Calques : remontees, pistes (mis en cache, haute definition en zoom).
     this.ensureTrailLayer();
     if (this.trailLayer) {
       ctx.imageSmoothingEnabled = true;
@@ -999,6 +1004,9 @@ export class MapView {
       }
       ctx.restore();
     }
+
+    // Stations et villages : icone maison + nom a taille constante a l'ecran.
+    drawStationsOverlay(this, ctx, z, vr);
 
     // Trace du dernier parcours (trace GPS).
     const trc = this.trace;
