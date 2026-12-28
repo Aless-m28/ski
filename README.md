@@ -153,8 +153,8 @@ déplacement (`DisciplineManager`, `Game`) n'est pas à réécrire.
 
 ### Carte M et téléportation (`src/ui/Destinations.ts`, `src/ui/MapView.ts`)
 - 59 destinations cliquables : départ, 8 sommets, refuges, gares aval/amont des 7 remontées,
-  zones de vol, snowpark/freeride, départs d'activités. Survol = mise en évidence, clic sur
-  la carte ou bouton « Se téléporter » (ou double-clic / Entrée) = fondu au noir puis apparition
+  zones de vol, snowpark/freeride, départs d'activités. Survol = mise en évidence, clic sur la
+  carte ou bouton « Se téléporter » (ou double-clic / Entrée) = fondu au noir puis apparition
   sur place avec un élan adapté à la discipline.
 - Un bandeau « Point d'arrivée » affiche la destination atteinte ; une liste avec recherche
   permet de choisir sans clic précis.
@@ -427,3 +427,109 @@ Aucune variable d'environnement ni clé n'est nécessaire.
 - Apparence sur les modèles non animés (wingsuit, parapente, luge, snowmobile) : aujourd'hui
   seuls les rigs ski et snowboard portent les matériaux d'apparence ; ces disciplines gardent
   les couleurs de l'équipement.
+
+
+## Lot 6 — Correctifs caméra / chute, GPS et carte avancée, sauvegarde complète, commandes et manette
+
+### 1. Correctifs caméra (`src/render/CameraRig.ts`, `src/core/Game.ts`, `src/core/GameActions.ts`)
+- **Volumes bloquants élargis d'environ 1 m** pour garder un recul minimum autour de chaque objet :
+  bâtiments (marges 2,0 m en largeur, 2,6 m en profondeur, +1,6 m au-dessus du toit), pylônes de
+  remontées (rayon 14,5 m², soit 2,7 m + 1,1 m), arbres et rochers (`props.probe(x, z, y, 1.0)`),
+  panneaux de piste (départ et bifurcation, cylindres `r + 0,9 m` calculés par `buildPanelObstacles`
+  à partir du réseau de pistes), gare amont (toit et murs élargis).
+- **Plancher de recul** porté à 1,6 m (`minDist`) : la caméra ne colle jamais au dos du joueur.
+- **Repli au-dessus de l'obstacle** : quand la caméra visée serait « collée » (moins de ~2 m de recul
+  libre), `CameraRig` essaie des inclinaisons plus hautes (`RISE_STEPS` = +0,25 à +1,25 rad) et retient
+  la première position totalement dégagée ; si aucune ne l'est (mur infini), elle reste au ras du
+  joueur. Le repli redescend plus lentement qu'il ne monte. Un obstacle lointain (mur à 3 m ou plus)
+  garde le rapprochement classique le long du segment.
+- **Gares aval sans collision caméra** : la gare aval n'est plus un volume bloquant pour la caméra.
+  À l'arrivée sur une destination « gare aval », le joueur est placé 9 m sur l'axe extérieur côté quai
+  ouvert (côté amont de la gare), face à la pente (`teleportTo` dans `GameActions.ts`), ce qui dégage
+  la caméra 3e personne de la toiture.
+
+### 2. Bug chute — R relève toujours en moins d'une seconde (`src/disciplines/*.ts`, `src/physics/SkiPhysics.ts`)
+- Délai de relevé R : **0,25 s** ; relevé automatique : **2,5 s**, sur les six disciplines.
+- Au relevé, le véhicule est **poussé légèrement vers le bas de la pente** (recherche en éventail
+  autour de la descente, jusqu'à 12 m, marge 0,7 m) tant que la sonde d'obstacle indique un contact :
+  un joueur coincé contre un obstacle ne retombe plus en chute à la même place.
+- **0,7 s de grâce** après le relevé : aucune nouvelle chute (obstacle, réception ratée, atterrissage)
+  pendant cette fenêtre ; le compteur de chute n'est remis à zéro que par une vraie nouvelle chute.
+- Vibration de manette au début d'une chute si le réglage et le matériel le permettent.
+
+### 3. GPS et carte avancée (`src/core/Gps.ts`, `src/render/GpsViews.ts`, `src/ui/MapView.ts`, `src/ui/Minimap.ts`, `src/ui/Hud.ts`)
+- **Guidage GPS** vers une destination (piste, gare, refuge, station, sommet, activité, zone de vol) :
+  bouton **« Guider »** à côté de « Se téléporter » dans le panneau de sélection de la carte, bouton
+  « Guider » sur chaque ligne de la liste des destinations (Pistes, Remontées, Activités…) et dans les
+  listes **Pistes** et **Activités** du menu. Le guidage se choisit depuis la carte ou depuis le menu
+  (le menu se ferme et la partie reprend). Recliquer sur la même destination, le bouton « Arrêter » du
+  HUD ou atteindre la destination (moins de 14 m) arrête le guidage.
+- **HUD GPS** : aiguille de direction qui tourne avec le cap du joueur, nom de la destination, distance
+  restante, direction en texte (« droit devant », « à gauche (…) », « derrière vous »), temps estimé
+  selon la discipline (`GPS_SPEED` : ski 11, snowboard 9, wingsuit 26, parapente 10, luge 11,
+  snowmobile 12 m/s).
+- **Flèche en bord d'écran** quand la cible sort du champ de vision (`edgeArrow`, angle par rapport à
+  l'axe de la caméra, position sur le bord de l'écran, distance affichée).
+- **Repères 3D** : balise de destination (anneau au sol, faisceau vertical, pointe) et chevrons au sol
+  devant le joueur orientés vers la destination (`GpsViews.ts`).
+- **Carte** : zoom de 1 à 6 à la molette (vers le curseur), boutons − / + / « Vue globale », déplacement
+  par glisser (clic maintenu), calque des pistes redessiné en 3× la résolution quand le zoom atteint
+  1,75, noms des pistes visibles à partir du zoom 3, libellés des destinations à partir du zoom 2,2,
+  marqueur du joueur orienté selon son cap (taille constante à l'écran).
+- **Survol** : infobulle sur une destination (nom, type, altitude, distance, coordonnées) ou sur un point
+  du terrain (massif, altitude, distance à la position, coordonnées), avec un réticule sur la carte.
+- **Trace GPS** : le dernier parcours est enregistré (un point tous les 25 m, 5000 points max) et tracé
+  en magenta sur la carte ; bouton « Effacer la trace » dans la barre d'outils (efface aussi l'historique).
+- **Mini-carte optionnelle** en jeu : extrait circulaire de 2,4 km autour du joueur (relief, pistes,
+  remontées, position et cap, destination guidée), touche **N** (aucun conflit avec les autres
+  commandes), réglage « Afficher la mini-carte en jeu » dans le menu.
+
+### 4. Sauvegarde complète (`src/progression/SaveStore.ts`, menu Réglages → Sauvegarde et profils)
+- **IndexedDB** (`alpine-db`, magasin `kv`) est le miroir durable de chaque sauvegarde ; `localStorage`
+  reste la copie synchrone lue au démarrage (démarrage inchangé). En cas d'absence ou d'échec
+  d'IndexedDB, tout continue de fonctionner via `localStorage`.
+- **Migration sans perte** : les clés existantes `alpine.save.v3`, `alpine.progress.v1` et
+  `alpine.equip.v1` deviennent le profil **p1 « Principal »** et sont copiées dans IndexedDB. Si
+  `localStorage` est vide mais qu'IndexedDB contient la sauvegarde, elle est restaurée au démarrage.
+- **Export JSON** : bouton « Exporter la sauvegarde (.json) » → fichier
+  `alpine-sauvegarde-<profil>-<date>.json`, format `alpine-save` version 4 (XP, crédits, déblocages,
+  collections, records, tenues achetées et portées, objectifs, statistiques, équipement équipé).
+- **Import** : bouton « Importer un fichier… », validation du format et de la version, **confirmation**
+  avant d'écraser le profil actif ; un fichier invalide est refusé sans toucher à la sauvegarde.
+- **Profils multiples nommés** (au moins 3, sans limite pratique) : créer, charger (rechargement de la
+  page), supprimer avec confirmation ; le profil actif et le dernier profil restant ne sont pas
+  supprimables. Les profils autres que p1 utilisent des clés préfixées `alpine.p.<id>.*`.
+- **Réglages persistés séparément** dans `alpine.settings.v2` (lecture de l'ancien `alpine.settings.v1`
+  pour migrer qualité, caméra, sensibilité et raccourcis de discipline) : qualité, caméra par défaut
+  (3e personne), sensibilité et inversion Y souris, mini-carte, touches, manette.
+
+### 5. Commandes configurables et manette (`src/core/Actions.ts`, `src/core/Settings.ts`, `src/input/Input.ts`, `src/input/Gamepad.ts`)
+- **Remappage complet** des actions : avancer, gauche, droite, recul/dérapage, frein, saut, position
+  aérodynamique, relevé, interaction (remontée/refuge), caméra (V/C), carte (M), menu (Tab),
+  mini-carte (N) et les **6 disciplines** (1 à 6). Deux touches par action, clic sur une touche puis
+  appui sur la nouvelle ; **détection de conflit** (touche déjà utilisée par une autre action),
+  retrait de la 2e touche, **remise à zéro** ; Échap n'est pas assignable. Les touches sont des codes
+  physiques (`KeyboardEvent.code`).
+- **Profil clavier AZERTY / QWERTY** : change les libellés affichés (sur AZERTY, la touche physique W
+  s'affiche « Z », A s'affiche « Q », etc.) ; les codes physiques restent les mêmes.
+- **Manette (Gamepad API)** : stick gauche pour diriger / avancer / reculer (analogique, **zone morte
+  réglable** de 0,05 à 0,5), stick droit pour la caméra (sensibilité réglable, **inversion Y**),
+  boutons, gâchettes et croix remappables séparément (`A` saut, `B`/`LT` frein, `X` interaction,
+  `Y` caméra, `LB` relevé, `RB` aéro, `RT`/croix haut avancer, `Vue` carte, `Menu` menu, croix pour
+  diriger et reculer par défaut), **vibration** (dual-rumble) au début d'une chute si disponible,
+  **message discret à la connexion** et état affiché dans le menu, activation/désactivation.
+- **Sensibilité souris** (0,2 à 3) et inversion de l'axe Y souris.
+
+### Tests et vérifications
+- **206 tests / 13 fichiers verts** (`npx vitest run`), dont `tests/lot6.test.ts` (18 tests : repli de
+  caméra au-dessus d'un obstacle, retour à la normale, plancher ; GPS, temps estimés, flèche de bord ;
+  actions, remappage, conflits, profils clavier AZERTY/QWERTY, manette avec une manette simulée),
+  `tests/recovery.test.ts` (14 tests : relevé R en moins d'1 s, poussée hors obstacle, auto-relevé
+  pour les 6 disciplines) et `tests/saveStore.test.ts` (10 tests : migration, restauration, profils,
+  export/import, rejets). `npx tsc --noEmit` et `npx vite build` OK.
+- Vérification en ligne à 1792×850 : voir le compte rendu du lot 6 (captures `shots/lot6-online-*.png`).
+
+### Reste à faire (lots suivants)
+- Météo (neige qui tombe, vent, brouillard), cycle jour / nuit, son et musique, optimisation (workers,
+  occlusion, compression), autres disciplines, apparence sur les modèles non animés (wingsuit,
+  parapente, luge, snowmobile), historique de sauvegardes / synchronisation entre appareils.
