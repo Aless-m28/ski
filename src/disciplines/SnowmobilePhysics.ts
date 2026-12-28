@@ -55,8 +55,8 @@ export const MOTO = {
   lateralGrip: 8.0,
   steerRate: 1.35,
   drag: 0.0012,
-  crashDelay: 0.5,
-  crashAuto: 3.0,
+  crashDelay: 0.25,
+  crashAuto: 2.5,
   airLandCrash: 14,
 } as const;
 
@@ -97,6 +97,8 @@ export class SnowmobilePhysics implements Controller<MotoState> {
   /** [moteur, adherence, stabilite] 0..1. */
   private stats: [number, number, number] = [0.42, 0.48, 0.5];
   public probe: CollisionProbe | null;
+  /** Court delai apres un releve pendant lequel aucune chute ne peut etre declenchee. */
+  private grace = 0;
 
   constructor(
     public terrain: TerrainLike,
@@ -130,6 +132,7 @@ export class SnowmobilePhysics implements Controller<MotoState> {
     s.pitch = 0;
     s.agl = 0;
     s.airTime = 0;
+    this.grace = 0;
   }
 
   private crash(s: MotoState, reason: string): void {
@@ -148,7 +151,50 @@ export class SnowmobilePhysics implements Controller<MotoState> {
     s.steering = 0;
   }
 
-  private recover(s: MotoState): void {
+  /** Ecarte le vehicule de l'obstacle de la chute : point libre vers le bas de la pente (12 m max). */
+  private nudgeDownhill(s: MotoState, probe: CollisionProbe | null): void {
+    const T = this.terrain;
+    if (!probe) return;
+    const hitAt = (x: number, z: number): boolean => !!probe(x, z, T.heightAt(x, z) + 1.0, 1.0);
+    const n = T.normalAt(s.pos.x, s.pos.z, nrm);
+    let dx = n.x;
+    let dz = n.z;
+    let dl = Math.hypot(dx, dz);
+    if (dl < 1e-4) {
+      dx = Math.sin(s.yaw);
+      dz = Math.cos(s.yaw);
+      dl = 1;
+    }
+    dx /= dl;
+    dz /= dl;
+    // Un obstacle peut etre juste devant (le vehicule s arrete au contact) : on recule aussi
+    // quand le point courant est libre mais qu un obstacle est proche vers le bas de la pente.
+    const blocked = (x: number, z: number): boolean => hitAt(x, z) || hitAt(x + dx * 0.75, z + dz * 0.75) || hitAt(x + dx * 1.5, z + dz * 1.5);
+    if (!blocked(s.pos.x, s.pos.z)) return;
+    const x0 = s.pos.x;
+    const z0 = s.pos.z;
+    for (const a of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI]) {
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const ux = dx * ca - dz * sa;
+      const uz = dx * sa + dz * ca;
+      for (let d = 1; d <= 12; d += 0.5) {
+        const nx = clamp(x0 + ux * d, -LIMIT, LIMIT);
+        const nz = clamp(z0 + uz * d, -LIMIT, LIMIT);
+        if (!hitAt(nx, nz) && !hitAt(nx + ux * 0.7, nz + uz * 0.7)) {
+          s.pos.x = nx;
+          s.pos.z = nz;
+          s.pos.y = T.heightAt(nx, nz);
+          return;
+        }
+      }
+    }
+    s.pos.x = clamp(x0 + dx * 2, -LIMIT, LIMIT);
+    s.pos.z = clamp(z0 + dz * 2, -LIMIT, LIMIT);
+    s.pos.y = T.heightAt(s.pos.x, s.pos.z);
+  }
+
+  private recover(s: MotoState, probe: CollisionProbe | null = null): void {
     s.mode = 'ground';
     s.grounded = true;
     s.vel.x = 0;
@@ -159,6 +205,10 @@ export class SnowmobilePhysics implements Controller<MotoState> {
     s.crashTimer = 0;
     s.crashReason = '';
     s.steering = 0;
+    this.nudgeDownhill(s, probe ?? this.probe);
+    const n = this.terrain.normalAt(s.pos.x, s.pos.z, nrm);
+    if (Math.hypot(n.x, n.z) > 0.05) s.yaw = Math.atan2(n.x, n.z);
+    this.grace = 0.7;
   }
 
   step(input: PlayerInput, dt: number, ctx: StepContext): void {
@@ -169,6 +219,7 @@ export class SnowmobilePhysics implements Controller<MotoState> {
     const steerIn = clamp(input.steer, -1, 1);
     const probe = this.probe ?? ctx.probe;
     s.snow = ctx.snow;
+    if (this.grace > 0) this.grace = Math.max(0, this.grace - dt);
 
     const motorMul = 0.85 + 0.3 * this.stats[0];
     const gripMul = 0.85 + 0.3 * this.stats[1];
@@ -180,7 +231,7 @@ export class SnowmobilePhysics implements Controller<MotoState> {
       s.speed = 0;
       s.agl = 0;
       if ((input.recover && s.crashTimer >= MOTO.crashDelay) || s.crashTimer >= MOTO.crashAuto) {
-        this.recover(s);
+        this.recover(s, probe);
       }
       return;
     }
@@ -205,7 +256,7 @@ export class SnowmobilePhysics implements Controller<MotoState> {
         const impact = -s.vel.y;
         s.pos.y = gh;
         s.lastImpact = impact;
-        if (impact > MOTO.airLandCrash) {
+        if (impact > MOTO.airLandCrash && this.grace <= 0) {
           this.crash(s, 'Réception ratée');
           return;
         }
@@ -304,7 +355,7 @@ export class SnowmobilePhysics implements Controller<MotoState> {
     s.agl = Math.max(0, s.pos.y - gh);
 
     // Obstacles.
-    const hit = probe ? probe(s.pos.x, s.pos.z, s.pos.y + 1.0, 1.0) : null;
+    const hit = probe && this.grace <= 0 ? probe(s.pos.x, s.pos.z, s.pos.y + 1.0, 1.0) : null;
     if (hit) {
       const label = hit.label ?? (hit.kind === 'tree' ? 'Arbre' : hit.kind === 'rock' ? 'Rocher' : 'Bâtiment');
       this.crash(s, `Collision : ${label}`);
