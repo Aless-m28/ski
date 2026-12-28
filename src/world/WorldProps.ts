@@ -14,6 +14,10 @@ export interface TreeInst {
   rot: number;
   /** Rayon de collision du tronc. */
   r: number;
+  /** Essence : 0 epicea, 1 sapin, 2 pin, 3 meleze, 4 arbre sans feuilles. */
+  species: number;
+  /** Variante de teinte / silhouette (0..3). */
+  variant: number;
 }
 
 export interface RockInst {
@@ -24,6 +28,8 @@ export interface RockInst {
   rot: number;
   /** Rayon de collision. */
   r: number;
+  /** Forme du rocher : 0 bloc, 1 dalle, 2 aiguille, 3 eclat. */
+  shape: number;
 }
 
 export interface BuildingDef {
@@ -39,6 +45,34 @@ export interface BuildingDef {
   r: number;
   base: number;
   top: number;
+}
+
+/**
+ * Essence d'arbre selon l'etage de vegetation (0 epicea, 1 sapin, 2 pin,
+ * 3 meleze, 4 arbre sans feuilles) : epiceas et sapins au coeur de la foret,
+ * pins plus bas, melezes pres de la limite des arbres, arbres nus en station.
+ */
+function pickSpecies(h: number, h1: number, h4: number, nearBuilding: boolean): number {
+  if (nearBuilding) return h1 < 0.5 ? 4 : h4 < 0.55 ? 1 : 0;
+  if (h < 1500) return h4 < 0.32 ? 2 : h4 < 0.44 ? 4 : h1 < 0.5 ? 1 : 0;
+  if (h > 2000) return h4 < 0.46 ? 3 : h4 < 0.78 ? 1 : 0;
+  return h4 < 0.24 ? 2 : h4 < 0.36 ? 3 : h4 < 0.72 ? 1 : 0;
+}
+
+/** Facteur d'echelle par essence (les pins et melezes sont plus hauts). */
+function treeScale(species: number, h1: number, h4: number): number {
+  switch (species) {
+    case 2:
+      return 0.95 + h4 * 0.55; // pin
+    case 3:
+      return 0.85 + h4 * 0.42; // meleze
+    case 4:
+      return 0.8 + h4 * 0.38; // arbre nu
+    case 0:
+      return 0.72 + h4 * 0.5; // epicea
+    default:
+      return 0.78 + h1 * 0.46; // sapin
+  }
 }
 
 /**
@@ -86,7 +120,7 @@ export class WorldProps {
     const arr: TreeInst[] = [];
     const ox = cx * PROP_CELL;
     const oz = cz * PROP_CELL;
-    const MAX = 14;
+    const MAX = 16;
     for (let k = 0; k < MAX; k++) {
       const h1 = hash2(cx, cz, k * 7 + 1);
       const h2 = hash2(cx, cz, k * 7 + 2);
@@ -95,20 +129,30 @@ export class WorldProps {
       const x = ox + 3 + h1 * (PROP_CELL - 6);
       const z = oz + 3 + h2 * (PROP_CELL - 6);
       const info = this.biome.sample(x, z, this.info);
-      if (info.lake || info.forest < 0.12 || info.rock > 0.55) continue;
-      if (h3 > info.forest * 1.15) continue;
-      let blocked = false;
+      if (info.lake || info.rock > 0.55) continue;
+      // Pres des refuges (zone de station) : quelques arbres sans feuilles et
+      // sapins espaces, meme la ou la foret est clairsemee.
+      let nearBuilding = false;
       for (const b of this.buildings) {
         const dx = b.x - x;
         const dz = b.z - z;
         if (dx * dx + dz * dz < (b.r + 3) * (b.r + 3)) {
-          blocked = true;
+          nearBuilding = true;
           break;
         }
       }
-      if (blocked) continue;
-      const scale = 0.62 + h4 * 0.55;
-      arr.push({ x, y: info.h, z, scale, rot: h1 * 43.9, r: 0.28 + 0.2 * scale });
+      if (nearBuilding) {
+        if (h3 > 0.55) continue;
+      } else {
+        if (info.forest < 0.12) continue;
+        if (h3 > info.forest * 1.15) continue;
+        // lisiere : un peu plus d'arbres isoles en bord de foret
+        if (info.forest < 0.3 && h4 > 0.72) continue;
+      }
+      const species = pickSpecies(info.h, h1, h4, nearBuilding);
+      const scale = treeScale(species, h1, h4) * (nearBuilding ? 0.92 : 1);
+      const variant = Math.floor(hash2(cx, cz, k * 7 + 5) * 4) % 4;
+      arr.push({ x, y: info.h, z, scale, rot: h1 * 43.9, r: 0.28 + 0.2 * scale, species, variant });
     }
     this.treeCells.set(key, arr);
     return arr;
@@ -143,7 +187,13 @@ export class WorldProps {
       }
       if (blocked) continue;
       const scale = 0.9 + h4 * 1.7;
-      arr.push({ x, y: info.h, z, scale, rot: h1 * 31.4, r: 0.42 * scale + 0.3 });
+      // Forme choisie selon la pente : dalles et blocs a plat, aiguilles et eclats en paroi.
+      const steep = info.rock > 0.72;
+      const hs = hash2(cx, cz, k * 5 + 305);
+      let shape: number;
+      if (steep) shape = hs < 0.45 ? 2 : 3;
+      else shape = hs < 0.4 ? 1 : hs < 0.8 ? 0 : 3;
+      arr.push({ x, y: info.h, z, scale, rot: h1 * 31.4, r: 0.42 * scale + 0.3, shape });
     }
     this.rockCells.set(key, arr);
     return arr;
