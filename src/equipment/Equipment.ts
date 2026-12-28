@@ -148,7 +148,7 @@ export const EQUIPMENT: EquipmentItem[] = [
     discipline: 'paraglider',
     name: 'Voile École',
     rarity: 'common',
-    stats: [0.45, 0.5, 0.45],
+    stats: [0.45, 0.5, 0.4],
     palette: { primary: 0x0ea5e9, secondary: 0xf8fafc, accent: 0xffb02e, gear: 0x1f2937 },
     unlock: { kind: 'default' },
     desc: 'Voile stable et tolérante, idéale pour les premiers vols.',
