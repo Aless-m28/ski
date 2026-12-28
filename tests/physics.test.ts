@@ -1,353 +1,362 @@
 import { describe, expect, it } from 'vitest';
-import { createSkiState, NO_INPUT, PHYS, SkiPhysics, type CollisionProbe, type SkiInput, type SkiState } from '../src/physics/SkiPhysics';
-import type { SnowType } from '../src/physics/Snow';
-import type { TerrainLike, Vec3 } from '../src/physics/Terrain';
-
-/** Pente plane infinie : la descente se fait vers (dirX, dirZ). */
-class PlaneTerrain implements TerrainLike {
-  private readonly tanA: number;
-  private readonly nx: number;
-  private readonly ny: number;
-  private readonly nz: number;
-
-  constructor(deg: number, dirX = 0, dirZ = 1) {
-    const a = (deg * Math.PI) / 180;
-    const len = Math.hypot(dirX, dirZ);
-    dirX /= len;
-    dirZ /= len;
-    this.tanA = Math.tan(a);
-    const inv = 1 / Math.hypot(1, this.tanA);
-    this.nx = dirX * this.tanA * inv;
-    this.ny = inv;
-    this.nz = dirZ * this.tanA * inv;
-    this.dx = dirX;
-    this.dz = dirZ;
-  }
-  private readonly dx: number;
-  private readonly dz: number;
-  heightAt(x: number, z: number): number {
-    return -this.tanA * (x * this.dx + z * this.dz);
-  }
-  normalAt(_x: number, _z: number, out: Vec3 = { x: 0, y: 1, z: 0 }): Vec3 {
-    out.x = this.nx;
-    out.y = this.ny;
-    out.z = this.nz;
-    return out;
-  }
-}
+import {
+  NEUTRAL_INPUT,
+  SkiPhysics,
+  createSkierState,
+  restartRun,
+  respawnOnTrail,
+  type PhysicsEvent,
+  type PhysicsInput,
+  type SkiWorld,
+} from '../src/game/physics';
+import { WORLD, clamp, trailCenterX, trailYaw } from '../src/game/terrain';
 
 const DT = 1 / 120;
 
-function run(sim: SkiPhysics, s: SkiState, seconds: number, snow: SnowType, input: Partial<SkiInput> = {}): void {
-  const n = Math.round(seconds / DT);
-  const full: SkiInput = { ...NO_INPUT, ...input };
-  for (let i = 0; i < n; i++) sim.step(s, full, DT, snow);
+/** Monde de test : plan incliné régulier, piste rectiligne centrée en x = 0. */
+function planeWorld(slope = 0.3): SkiWorld {
+  return {
+    heightAt: (_x, z) => -slope * z,
+    trailCenterX: () => 0,
+    trailYaw: () => 0,
+    trailDistance: (x) => Math.abs(x) - 30,
+    trailHalfWidth: 30,
+    playerStartZ: 0,
+    finishZ: 1000,
+    startYaw: 0,
+    isOutOfBounds: (x, z) => Math.abs(x) > 400 || z > 1300 || z < -120,
+  };
 }
 
-describe('Physique du ski — pente, gravite, neige', () => {
-  it('ne glisse jamais sur du plat (compacte, poudreuse, glacee)', () => {
-    for (const snow of ['powder', 'packed', 'ice'] as SnowType[]) {
-      const sim = new SkiPhysics(new PlaneTerrain(0));
-      const s = createSkiState();
-      sim.place(s, 0, 0, 0);
-      run(sim, s, 4, snow);
-      expect(s.speed).toBe(0);
-      expect(s.pos.z).toBe(0);
-      expect(s.pos.x).toBe(0);
+function run(
+  physics: SkiPhysics,
+  state: ReturnType<typeof createSkierState>,
+  input: Partial<PhysicsInput>,
+  seconds: number,
+): PhysicsEvent[] {
+  const events: PhysicsEvent[] = [];
+  const steps = Math.round(seconds / DT);
+  for (let i = 0; i < steps; i++) {
+    events.push(...physics.step(state, { ...NEUTRAL_INPUT, ...input }, DT));
+  }
+  return events;
+}
+
+function wrapAngle(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+describe('Physique du ski', () => {
+  it('reste immobile au départ tant que le skieur ne pousse pas', () => {
+    const physics = new SkiPhysics(planeWorld());
+    const state = createSkierState(physics.world);
+    run(physics, state, {}, 1.5);
+    expect(state.status).toBe('ready');
+    expect(state.z).toBe(0);
+    expect(state.speed).toBe(0);
+  });
+
+  it('accélère sous l’effet de la pente après l’impulsion', () => {
+    const physics = new SkiPhysics(planeWorld(0.3));
+    const state = createSkierState(physics.world);
+    const events = run(physics, state, { forward: 1 }, 3);
+    expect(events.some((e) => e.type === 'start')).toBe(true);
+    expect(state.status).toBe('skiing');
+    expect(state.z).toBeGreaterThan(12);
+    expect(state.speed).toBeGreaterThan(5);
+    expect(state.speed).toBeLessThan(35);
+    expect(state.speed * 3.6).toBeCloseTo(state.speed * 3.6, 5);
+    expect(state.maxSpeed).toBeGreaterThan(state.speed * 3.6 - 0.5);
+  });
+
+  it('va plus vite en recherche de vitesse qu’en position redressée', () => {
+    const make = (forward: number): number => {
+      const physics = new SkiPhysics(planeWorld(0.32));
+      const state = createSkierState(physics.world);
+      run(physics, state, { forward: 1 }, 1);
+      run(physics, state, { forward }, 6);
+      return state.speed;
+    };
+    const upright = make(0);
+    const tucked = make(1);
+    expect(tucked).toBeGreaterThan(upright + 1.3);
+    expect(tucked * 3.6).toBeGreaterThan(65);
+    expect(tucked * 3.6).toBeLessThan(140);
+  });
+
+  it('tourne à droite avec la carre et aligne la vitesse sur la trajectoire', () => {
+    const physics = new SkiPhysics(planeWorld(0.28));
+    const state = createSkierState(physics.world);
+    run(physics, state, { forward: 1 }, 3);
+    const speedBefore = state.speed;
+    run(physics, state, { forward: 1, steer: 1 }, 0.7);
+    const yawAfterRight = state.yaw;
+    expect(yawAfterRight).toBeGreaterThan(0.6);
+    expect(state.x).toBeGreaterThan(1.0);
+    expect(state.speed).toBeGreaterThan(speedBefore * 0.85);
+    expect(state.slip).toBeLessThan(0.5);
+    expect(state.edge).toBeGreaterThan(0.6);
+    expect(state.status).toBe('skiing');
+    run(physics, state, { forward: 1, steer: -1 }, 0.6);
+    expect(state.yaw).toBeLessThan(yawAfterRight);
+  });
+
+  it('freine fortement skis en chasse-neige', () => {
+    const physics = new SkiPhysics(planeWorld(0.3));
+    const state = createSkierState(physics.world);
+    run(physics, state, { forward: 1 }, 4);
+    const speedBefore = state.speed;
+    run(physics, state, { brake: 1 }, 1.2);
+    expect(state.speed).toBeLessThan(speedBefore * 0.55);
+    expect(state.brakeAmount).toBeGreaterThan(0.85);
+    run(physics, state, { brake: 1 }, 1.2);
+    expect(state.speed).toBeLessThan(1.2);
+  });
+
+  it('ralentit en poudreuse hors-piste', () => {
+    const physics = new SkiPhysics(planeWorld(0.32));
+    const onTrail = createSkierState(physics.world);
+    run(physics, onTrail, { forward: 1 }, 6);
+    const offTrail = createSkierState(physics.world);
+    offTrail.x = 70;
+    run(physics, offTrail, { forward: 1 }, 6);
+    expect(offTrail.offTrail).toBe(true);
+    expect(offTrail.speed).toBeLessThan(onTrail.speed - 1.5);
+  });
+
+  it('saute, reste en l’air puis atterrit proprement', () => {
+    const physics = new SkiPhysics(planeWorld(0.3));
+    const state = createSkierState(physics.world);
+    run(physics, state, { forward: 1 }, 3);
+    const events: PhysicsEvent[] = [];
+    events.push(...physics.step(state, { ...NEUTRAL_INPUT, forward: 1, jump: true }, DT));
+    expect(events.some((e) => e.type === 'jump')).toBe(true);
+    expect(state.status).toBe('airborne');
+    expect(state.vy).toBeGreaterThan(5);
+    let landed = false;
+    for (let i = 0; i < 1200 && !landed; i++) {
+      const evs = physics.step(state, { ...NEUTRAL_INPUT, forward: 1 }, DT);
+      for (const e of evs) {
+        events.push(e);
+        if (e.type === 'land') {
+          landed = true;
+          expect(e.impact).toBeGreaterThan(2);
+          expect(e.airTime).toBeGreaterThan(0.5);
+        }
+      }
     }
+    expect(landed).toBe(true);
+    expect(state.status).toBe('skiing');
+    expect(state.crashes).toBe(0);
+    expect(state.lastImpact).toBeGreaterThan(2);
   });
 
-  it("s'arrete sur une pente plus faible que le seuil de frottement", () => {
-    const simPacked = new SkiPhysics(new PlaneTerrain(0.8));
-    const p = createSkiState();
-    simPacked.place(p, 0, 0, 0);
-    p.vel.z = 1.0; // petite impulsion
-    run(simPacked, p, 4, 'packed');
-    expect(p.speed).toBe(0);
-
-    // La glace accroche moins : 0,6 deg laisse glisser, 1,2 deg non.
-    const simIce = new SkiPhysics(new PlaneTerrain(1.4));
-    const g = createSkiState();
-    simIce.place(g, 0, 0, 0);
-    run(simIce, g, 3, 'ice');
-    expect(g.speed).toBeGreaterThan(0.2);
+  it('permet un 360 en l’air puis le valide à l’atterrissage', () => {
+    const physics = new SkiPhysics(planeWorld(0.33));
+    const state = createSkierState(physics.world);
+    run(physics, state, { forward: 1 }, 5);
+    physics.step(state, { ...NEUTRAL_INPUT, forward: 1, jump: true }, DT);
+    const events: PhysicsEvent[] = [];
+    for (let i = 0; i < 1500; i++) {
+      const evs = physics.step(state, { ...NEUTRAL_INPUT, forward: 1, steer: 1 }, DT);
+      events.push(...evs);
+      if (state.status !== 'airborne') break;
+    }
+    const trick = events.find((e) => e.type === 'trick');
+    const land = events.find((e) => e.type === 'land');
+    expect(trick).toBeDefined();
+    expect(land).toBeDefined();
+    if (land && land.type === 'land') {
+      expect(land.turns).toBeGreaterThanOrEqual(1);
+    }
+    expect(state.status).toBe('skiing');
   });
 
-  it('accelere selon la pente reelle du terrain', () => {
-    const sim = new SkiPhysics(new PlaneTerrain(20));
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    run(sim, s, 2, 'packed');
-    // a = g (sin 20 - mu cos 20) ~ 2.9 m/s2, moins la trainee de l'air
-    expect(s.speed).toBeGreaterThan(2.5);
-    expect(s.speed).toBeLessThan(7);
-    expect(s.pos.z).toBeGreaterThan(2);
-    expect(s.grounded).toBe(true);
-    expect(s.mode).toBe('ski');
-    // la vitesse est bien orientee vers la descente (+z)
-    expect(s.vel.z).toBeGreaterThan(0);
-    expect(Math.abs(s.vel.x)).toBeLessThan(0.05);
+  it('chute en dérapage critique (frein + virage à vitesse élevée), puis se relève', () => {
+    const physics = new SkiPhysics(planeWorld(0.34));
+    const state = createSkierState(physics.world);
+    run(physics, state, { forward: 1 }, 6);
+    expect(state.speed).toBeGreaterThan(11);
+    const events: PhysicsEvent[] = [];
+    let crashed = false;
+    for (let i = 0; i < 360 && !crashed; i++) {
+      const evs = physics.step(state, { steer: 1, forward: 0, brake: 1, jump: false }, DT);
+      events.push(...evs);
+      crashed = evs.some((e) => e.type === 'crash');
+    }
+    expect(crashed).toBe(true);
+    expect(state.status).toBe('crashed');
+    expect(state.crashes).toBe(1);
+    expect(events.find((e) => e.type === 'crash')).toMatchObject({ cause: 'slip' });
+
+    let recovered = false;
+    for (let i = 0; i < 400 && !recovered; i++) {
+      const evs = physics.step(state, NEUTRAL_INPUT, DT);
+      if (evs.some((e) => e.type === 'recover')) {
+        recovered = true;
+        expect(state.status).toBe('skiing');
+        expect(state.speed).toBe(0);
+        expect(state.crashTime).toBe(0);
+        expect(Math.abs(state.yaw)).toBeLessThan(0.01);
+      }
+    }
+    expect(recovered).toBe(true);
+    expect(state.status).toBe('skiing');
   });
 
-  it('une pente plus forte donne une vitesse plus elevee', () => {
-    const runOn = (deg: number) => {
-      const sim = new SkiPhysics(new PlaneTerrain(deg));
-      const s = createSkiState();
-      sim.place(s, 0, 0, 0);
-      run(sim, s, 2.5, 'packed');
-      return s.speed;
+  it('se relève immédiatement avec Saut après une chute', () => {
+    const physics = new SkiPhysics(planeWorld(0.3));
+    const state = createSkierState(physics.world);
+    run(physics, state, { forward: 1 }, 2);
+    expect(physics.crashSkier(state, 1, 'obstacle')).toMatchObject({ type: 'crash', cause: 'obstacle' });
+    expect(physics.crashSkier(state, 1, 'obstacle')).toBeNull();
+    run(physics, state, {}, 0.1);
+    const early = physics.step(state, { ...NEUTRAL_INPUT, jump: true }, DT);
+    expect(early.some((e) => e.type === 'recover')).toBe(false);
+    run(physics, state, {}, 0.3);
+    const rec = physics.step(state, { ...NEUTRAL_INPUT, jump: true }, DT);
+    expect(rec.some((e) => e.type === 'recover')).toBe(true);
+    expect(state.status).toBe('skiing');
+  });
+
+  it('rate un atterrissage latéral et compte la chute', () => {
+    const physics = new SkiPhysics(planeWorld(0.25));
+    const state = createSkierState(physics.world);
+    run(physics, state, { forward: 1 }, 4);
+    physics.step(state, { ...NEUTRAL_INPUT, forward: 1, jump: true }, DT);
+    // Fait un demi-tour en l'air : réception à l'envers.
+    const stopSpin = (0.5 * Math.PI) / 3.45;
+    run(physics, state, { steer: 1, forward: 1 }, stopSpin);
+    const events: PhysicsEvent[] = [];
+    for (let i = 0; i < 600 && state.status === 'airborne'; i++) {
+      events.push(...physics.step(state, { ...NEUTRAL_INPUT, forward: 1 }, DT));
+    }
+    expect(events.find((e) => e.type === 'crash')).toMatchObject({ type: 'crash', cause: 'landing' });
+    expect(state.status).toBe('crashed');
+    expect(state.crashes).toBe(1);
+  });
+
+  it('détecte la ligne d’arrivée et fige la descente', () => {
+    const world = { ...planeWorld(0.35), finishZ: 70 };
+    const physics = new SkiPhysics(world);
+    const state = createSkierState(physics.world);
+    const events: PhysicsEvent[] = [];
+    for (let i = 0; i < 3000 && state.status !== 'finished'; i++) {
+      events.push(...physics.step(state, { ...NEUTRAL_INPUT, forward: 1 }, DT));
+    }
+    const finish = events.find((e) => e.type === 'finish');
+    expect(finish).toBeDefined();
+    expect(state.status).toBe('finished');
+    expect(state.finished).toBe(true);
+    expect(state.z).toBeGreaterThanOrEqual(70);
+    if (finish && finish.type === 'finish') {
+      expect(finish.time).toBeGreaterThan(1);
+      expect(finish.maxSpeed).toBeGreaterThan(40);
+    }
+    const after = events.length;
+    physics.step(state, { ...NEUTRAL_INPUT, forward: 1 }, DT);
+    expect(events.length).toBe(after);
+  });
+
+  it('ramène sur la piste hors des limites et après un repli', () => {
+    const physics = new SkiPhysics(planeWorld());
+    const state = createSkierState(physics.world);
+    run(physics, state, { forward: 1 }, 1);
+    state.x = 401;
+    const evs = physics.step(state, { ...NEUTRAL_INPUT, forward: 1 }, DT);
+    expect(evs.some((e) => e.type === 'reset')).toBe(true);
+    expect(state.x).toBe(0);
+    expect(state.status).toBe('skiing');
+
+    state.x = 12;
+    state.z = 140;
+    respawnOnTrail(state, physics.world);
+    expect(state.x).toBe(0);
+    expect(state.z).toBe(140);
+    expect(state.speed).toBe(0);
+    restartRun(state, physics.world);
+    expect(state.status).toBe('ready');
+    expect(state.runTime).toBe(0);
+    expect(state.crashes).toBe(0);
+  });
+
+  it('ne produit jamais de NaN ni de vitesse absurde', () => {
+    const physics = new SkiPhysics(planeWorld(0.45));
+    const state = createSkierState(physics.world);
+    let seed = 7;
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
     };
-    const v15 = runOn(15);
-    const v30 = runOn(30);
-    expect(v30).toBeGreaterThan(v15 * 1.5);
-  });
-
-  it('la qualite de neige change la vitesse : glace > compacte > poudreuse', () => {
-    const runOn = (snow: SnowType) => {
-      const sim = new SkiPhysics(new PlaneTerrain(20));
-      const s = createSkiState();
-      sim.place(s, 0, 0, 0);
-      run(sim, s, 3, snow);
-      return s.speed;
-    };
-    const powder = runOn('powder');
-    const packed = runOn('packed');
-    const ice = runOn('ice');
-    expect(packed).toBeGreaterThan(powder);
-    expect(ice).toBeGreaterThan(packed);
-  });
-
-  it('la position aerodynamique (Maj) reduit la trainee et augmente la vitesse de pointe', () => {
-    const runOn = (tuck: boolean) => {
-      const sim = new SkiPhysics(new PlaneTerrain(26));
-      const s = createSkiState();
-      sim.place(s, 0, 0, 0);
-      run(sim, s, 14, 'packed', { tuck });
-      return s.speed;
-    };
-    const normal = runOn(false);
-    const tuck = runOn(true);
-    expect(tuck).toBeGreaterThan(normal + 2);
-    // vitesses plausibles pour un skieur (km/h)
-    expect(tuck * 3.6).toBeGreaterThan(80);
-    expect(tuck * 3.6).toBeLessThan(200);
-  });
-
-  it('le freinage chasse-neige ralentit nettement', () => {
-    const make = () => {
-      const sim = new SkiPhysics(new PlaneTerrain(14));
-      const s = createSkiState();
-      sim.place(s, 0, 0, 0);
-      s.vel.z = 15;
-      return { sim, s };
-    };
-    const a = make();
-    run(a.sim, a.s, 2, 'packed');
-    const b = make();
-    run(b.sim, b.s, 2, 'packed', { brake: true });
-    expect(b.s.speed).toBeLessThan(a.s.speed - 4);
-    expect(a.s.speed).toBeGreaterThan(12);
-  });
-
-  it('ne freine presque pas sur la glace', () => {
-    const make = (snow: SnowType) => {
-      const sim = new SkiPhysics(new PlaneTerrain(14));
-      const s = createSkiState();
-      sim.place(s, 0, 0, 0);
-      s.vel.z = 15;
-      run(sim, s, 1.5, snow, { brake: true });
-      return s.speed;
-    };
-    expect(make('ice')).toBeGreaterThan(make('packed'));
+    for (let i = 0; i < 2400; i++) {
+      const input: PhysicsInput = {
+        steer: rand() * 2 - 1,
+        forward: rand() < 0.7 ? 1 : 0,
+        brake: rand() < 0.15 ? 1 : 0,
+        jump: rand() < 0.02,
+      };
+      physics.step(state, input, DT);
+      expect(Number.isFinite(state.x)).toBe(true);
+      expect(Number.isFinite(state.y)).toBe(true);
+      expect(Number.isFinite(state.z)).toBe(true);
+      expect(Number.isFinite(state.yaw)).toBe(true);
+      expect(Number.isFinite(state.speed)).toBe(true);
+      expect(state.speed).toBeLessThanOrEqual(46.01);
+    }
   });
 });
 
-describe('Physique du ski — virages, carving, derapage', () => {
-  it('virer a droite (D) fait tourner le skieur vers la droite et vers -x', () => {
-    const sim = new SkiPhysics(new PlaneTerrain(16));
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    run(sim, s, 1.2, 'packed'); // prend de la vitesse
-    const yaw0 = s.yaw;
-    run(sim, s, 0.9, 'packed', { steer: 1 });
-    // droite = yaw qui diminue
-    expect(s.yaw).toBeLessThan(yaw0 - 0.2);
-    // la trajectoire part vers -x (a droite quand on regarde vers +z)
-    expect(s.pos.x).toBeLessThan(-0.3);
-    expect(s.speed).toBeGreaterThan(4);
-  });
-
-  it('virer a gauche (Q/A) fait tourner le yaw dans l\'autre sens', () => {
-    const sim = new SkiPhysics(new PlaneTerrain(16));
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    run(sim, s, 1.2, 'packed');
-    const yaw0 = s.yaw;
-    run(sim, s, 0.9, 'packed', { steer: -1 });
-    expect(s.yaw).toBeGreaterThan(yaw0 + 0.2);
-    expect(s.pos.x).toBeGreaterThan(0.3);
-  });
-
-  it('le carving conserve mieux la vitesse que le derapage', () => {
-    const runWith = (drift: boolean) => {
-      const sim = new SkiPhysics(new PlaneTerrain(18));
-      const s = createSkiState();
-      sim.place(s, 0, 0, 0);
-      run(sim, s, 1.5, 'packed');
-      let maxSlip = 0;
-      for (let i = 0; i < 90; i++) {
-        sim.step(s, { ...NO_INPUT, steer: 1, drift }, DT, 'packed');
-        maxSlip = Math.max(maxSlip, Math.abs(s.slip));
+describe('Descente réelle sur la Combe du Chamois', () => {
+  it('se termine en pilotant le long de la piste, avec une vitesse crédible', () => {
+    const physics = new SkiPhysics();
+    const state = createSkierState();
+    expect(state.y).toBeGreaterThan(600);
+    let finish: Extract<PhysicsEvent, { type: 'finish' }> | null = null;
+    let crashed = 0;
+    const maxSteps = 120 * 100;
+    for (let i = 0; i < maxSteps && state.status !== 'finished'; i++) {
+      // Pilote automatique : viser le centre de la piste 28 m devant.
+      const aheadZ = Math.min(WORLD.finishZ + 20, state.z + 28);
+      const targetX = trailCenterX(aheadZ);
+      const rawYaw = trailYaw(state.z);
+      const baseYaw = Math.atan2(targetX - state.x, Math.max(4, aheadZ - state.z));
+      const desired = clamp(baseYaw + rawYaw * 0.35, -Math.PI, Math.PI);
+      const err = wrapAngle(desired - state.yaw);
+      const steer = clamp(err * 2.1, -1, 1);
+      const forward = Math.abs(err) < 0.55 ? 1 : 0.55;
+      const brake = Math.abs(err) > 1.0 && state.speed > 9 ? 0.5 : 0;
+      const evs = physics.step(state, { steer, forward, brake, jump: false }, DT);
+      for (const ev of evs) {
+        if (ev.type === 'crash') crashed++;
+        if (ev.type === 'finish') finish = ev;
       }
-      return { speed: s.speed, maxSlip, carve: s.carve };
-    };
-    const carve = runWith(false);
-    const drift = runWith(true);
-    expect(drift.maxSlip).toBeGreaterThan(carve.maxSlip);
-    expect(carve.speed).toBeGreaterThan(drift.speed);
-  });
-
-  it('la glace reduit l\'accroche des carres : le skieur derape davantage', () => {
-    const slipOn = (snow: SnowType) => {
-      const sim = new SkiPhysics(new PlaneTerrain(18));
-      const s = createSkiState();
-      sim.place(s, 0, 0, 0);
-      run(sim, s, 1.5, snow);
-      let maxSlip = 0;
-      for (let i = 0; i < 90; i++) {
-        sim.step(s, { ...NO_INPUT, steer: 1 }, DT, snow);
-        maxSlip = Math.max(maxSlip, Math.abs(s.slip));
+      if (evs.some((e) => e.type === 'reset')) {
+        // Le pilote automatique ne doit pas sortir du domaine.
+        break;
       }
-      return maxSlip;
-    };
-    expect(slipOn('ice')).toBeGreaterThan(slipOn('packed') * 1.5);
-  });
-});
-
-describe('Physique du ski — sauts, chutes, obstacles', () => {
-  it('saute, reste en l\'air puis receptionne proprement', () => {
-    const sim = new SkiPhysics(new PlaneTerrain(12));
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    run(sim, s, 1.5, 'packed');
-    const y0 = s.pos.y;
-    sim.step(s, { ...NO_INPUT, jump: true }, DT, 'packed');
-    expect(s.mode).toBe('air');
-    expect(s.grounded).toBe(false);
-    expect(s.jumps).toBe(1);
-    let maxHeight = 0;
-    for (let i = 0; i < 240 && (s.mode as string) === 'air'; i++) {
-      sim.step(s, NO_INPUT, DT, 'packed');
-      maxHeight = Math.max(maxHeight, s.pos.y - sim.terrain.heightAt(s.pos.x, s.pos.z));
     }
-    expect(maxHeight).toBeGreaterThan(0.8);
-    expect(s.mode).toBe('ski');
-    expect(s.grounded).toBe(true);
-    expect(s.landings).toBe(1);
-    expect(s.pos.y).toBeLessThan(y0); // on a bien descendu la pente
-    expect(s.crashes).toBe(0);
-  });
-
-  it('un saut effectue en plein virage se receptionne sans chuter', () => {
-    const sim = new SkiPhysics(new PlaneTerrain(20));
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    run(sim, s, 1.6, 'packed', { steer: 1 });
-    sim.step(s, { ...NO_INPUT, jump: true }, DT, 'packed');
-    expect(s.mode).toBe('air');
-    let steps = 0;
-    while ((s.mode as string) === 'air' && steps < 600) {
-      sim.step(s, NO_INPUT, DT, 'packed');
-      steps++;
+    expect(state.status).toBe('finished');
+    expect(finish).not.toBeNull();
+    expect(crashed).toBe(0);
+    if (finish) {
+      const f: Extract<PhysicsEvent, { type: 'finish' }> = finish;
+      expect(f.time).toBeGreaterThan(25);
+      expect(f.time).toBeLessThan(100);
+      expect(f.maxSpeed).toBeGreaterThan(60);
+      expect(f.maxSpeed).toBeLessThan(145);
     }
-    expect(s.mode).toBe('ski');
-    expect(s.landings).toBe(1);
-    expect(s.crashes).toBe(0);
   });
 
-  it('une chute de trop haut provoque une chute, R releve le skieur', () => {
-    const sim = new SkiPhysics(new PlaneTerrain(15));
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    s.mode = 'air';
-    s.grounded = false;
-    s.pos.y += 35;
-    for (let i = 0; i < 400 && (s.mode as string) === 'air'; i++) sim.step(s, NO_INPUT, DT, 'packed');
-    expect(s.mode).toBe('crashed');
-    expect(s.crashes).toBe(1);
-    expect(s.crashReason.length).toBeGreaterThan(0);
-    expect(s.speed).toBeLessThan(1);
-    // R immediat : pas encore (delai de securite)
-    sim.step(s, { ...NO_INPUT, recover: true }, DT, 'packed');
-    expect(s.mode).toBe('crashed');
-    run(sim, s, PHYS.recoverDelay + 0.05, 'packed');
-    sim.step(s, { ...NO_INPUT, recover: true }, DT, 'packed');
-    expect(s.mode).toBe('ski');
-    expect(s.grounded).toBe(true);
-    expect(s.speed).toBe(0);
-    // apres releve, le skieur repart dans la pente
-    run(sim, s, 1.5, 'packed');
-    expect(s.speed).toBeGreaterThan(1);
-  });
-
-  it('se releve automatiquement apres quelques secondes sans touche', () => {
-    const sim = new SkiPhysics(new PlaneTerrain(15));
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    s.mode = 'air';
-    s.grounded = false;
-    s.pos.y += 30;
-    for (let i = 0; i < 600 && (s.mode as string) !== 'crashed'; i++) sim.step(s, NO_INPUT, DT, 'packed');
-    expect(s.mode).toBe('crashed');
-    run(sim, s, PHYS.autoRecover + 0.2, 'packed');
-    expect(s.mode).toBe('ski');
-  });
-
-  it('une reception avec trop de vitesse verticale est une chute', () => {
-    const sim = new SkiPhysics(new PlaneTerrain(10));
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    s.mode = 'air';
-    s.grounded = false;
-    s.pos.y += 22;
-    s.vel.y = -8;
-    for (let i = 0; i < 300 && (s.mode as string) === 'air'; i++) sim.step(s, NO_INPUT, DT, 'packed');
-    expect(s.mode).toBe('crashed');
-    expect(s.lastImpact).toBeGreaterThan(PHYS.crashImpactSpeed);
-  });
-
-  it('collision avec un arbre : chute et raison "Arbre"', () => {
-    let armed = true;
-    const probe: CollisionProbe = (x, z, _y) => (armed && z > 3 && Math.abs(x) < 3 ? { kind: 'tree', x: 0, z: 3.2, r: 0.5, label: 'Arbre' } : null);
-    const sim = new SkiPhysics(new PlaneTerrain(18), probe);
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    run(sim, s, 2, 'packed');
-    expect(s.mode).toBe('crashed');
-    expect(s.crashReason).toBe('Arbre');
-    expect(s.crashes).toBe(1);
-    armed = false;
-    // une fois releve, on ne retouche pas l'arbre (sonde desactivee)
-    run(sim, s, PHYS.autoRecover + 0.2, 'packed');
-    expect(s.mode).toBe('ski');
-  });
-
-  it('accumule la distance parcourue et la vitesse max', () => {
-    const sim = new SkiPhysics(new PlaneTerrain(20));
-    const s = createSkiState();
-    sim.place(s, 0, 0, 0);
-    run(sim, s, 3, 'packed');
-    expect(s.distance).toBeGreaterThan(10);
-    expect(s.maxSpeed).toBeGreaterThanOrEqual(s.speed);
-  });
-
-  it('le skieur ne sort pas du domaine', () => {
-    const flat = new PlaneTerrain(0);
-    const sim = new SkiPhysics(flat);
-    const s = createSkiState();
-    sim.place(s, 23900, 0, 0);
-    sim.place(s, 1e9, -1e9, 0);
-    expect(Math.abs(s.pos.x)).toBeLessThan(24000);
-    expect(Math.abs(s.pos.z)).toBeLessThan(24000);
+  it('reste stable en ligne droite sur la piste réelle', () => {
+    const physics = new SkiPhysics();
+    const state = createSkierState();
+    const events: PhysicsEvent[] = [];
+    for (let i = 0; i < 120 * 6; i++) {
+      events.push(...physics.step(state, { ...NEUTRAL_INPUT, forward: 1, steer: 0 }, DT));
+    }
+    expect(state.status).toBe('skiing');
+    expect(state.speed * 3.6).toBeGreaterThan(45);
+    expect(state.speed * 3.6).toBeLessThan(140);
+    expect(events.some((e) => e.type === 'crash')).toBe(false);
   });
 });

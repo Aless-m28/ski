@@ -2,338 +2,323 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Alpine - simulateur de ski 3D en monde ouvert pour navigateur PC." />
-    <title>Alpine — Simulateur de ski 3D</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231b3a63'/%3E%3Cpath d='M8 50 L26 20 L36 36 L42 28 L56 50 Z' fill='%23eef5ff'/%3E%3Cpath d='M26 20 L31 30 L28 34 L22 27 Z' fill='%23ffcf4a'/%3E%3C/svg%3E" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#07131f" />
+    <meta
+      name="description"
+      content="ALPINE — skiez la Combe du Chamois sur le massif de la Dent de Valmont. Un jeu de ski 3D open world dans le navigateur, sur ordinateur et sur téléphone."
+    />
+    <title>ALPINE — Dent de Valmont · Ski 3D open world</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="preload" href="./fonts/BarlowCondensed-800.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./fonts/Manrope-400.woff2" as="font" type="font/woff2" crossorigin />
+    <script type="module" src="/src/main.ts"></script>
   </head>
-  <body>
+  <body data-state="loading">
     <div id="app">
-      <canvas id="game" tabindex="0"></canvas>
+      <canvas id="scene" aria-label="Scène 3D du massif de la Dent de Valmont"></canvas>
+      <div class="scene-shade" aria-hidden="true"></div>
 
-      <!-- HUD de jeu -->
-      <div id="hud" class="hidden">
-        <div class="hud-panel hud-top-left">
-          <div class="hud-alt"><span id="hud-altitude">0</span><small>m</small></div>
-          <div class="hud-sub" id="hud-massif">—</div>
-          <div class="hud-sub" id="hud-slope">Pente 0°</div>
-          <div class="hud-trail" id="hud-trail"><i id="hud-trail-dot"></i><span class="hud-trail-name" id="hud-trail-name">Hors-piste</span><span class="hud-trail-info" id="hud-trail-info">—</span></div>
-        </div>
-        <div class="hud-panel hud-top-right">
-          <div class="hud-chip" id="hud-snow">Neige : —</div>
-          <div class="hud-chip" id="hud-cam">Caméra : 3e personne</div>
-          <div class="hud-chip" id="hud-state">En ski</div>
-          <div class="hud-chip" id="hud-equip">Équipement : —</div>
-        </div>
-
-        <!-- Mini-carte optionnelle (touche N) -->
-        <div class="hud-minimap hidden" id="minimap" aria-label="Mini-carte">
-          <canvas id="minimap-canvas" width="190" height="190"></canvas>
-          <div class="minimap-cap"><span>Mini-carte</span><span id="minimap-disc">2.4 km</span></div>
-        </div>
-
-        <!-- GPS : direction de la destination choisie, distance, temps estime -->
-        <div class="hud-gps hidden" id="hud-gps">
-          <div class="gps-dial"><span class="gps-needle" id="gps-needle"></span></div>
-          <div class="gps-body">
-            <div class="gps-name" id="gps-name">—</div>
-            <div class="gps-info" id="gps-info">—</div>
-            <div class="gps-eta" id="gps-eta">—</div>
+      <!-- Écran de chargement -->
+      <section id="loader" class="loader" aria-live="polite">
+        <div class="loader-inner">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none">
+              <path d="M3 37 17.5 12 25 24.5 31 15l14 22H3Z" fill="currentColor" />
+              <path d="m17.5 12 4.3 7.3-4.2 3.2-3.6-3.4L17.5 12Z" fill="#ff6b2c" />
+              <path d="M3 37c7.5-2.8 13-2.2 19.5 0 6.4 2.1 13.5 2.2 22.5 0v5H3v-5Z" fill="currentColor" opacity=".45" />
+            </svg>
           </div>
-          <button type="button" id="gps-stop" title="Arrêter le guidage">Arrêter</button>
+          <div class="loader-word">ALPINE</div>
+          <div class="loader-sub">DENT DE VALMONT</div>
+          <div class="loader-bar"><i id="loader-progress"></i></div>
+          <div class="loader-status" id="loader-status">Préparation du massif…</div>
         </div>
-        <div class="hud-edge hidden" id="hud-edge" aria-hidden="true">
-          <span class="edge-arrow" id="edge-arrow"></span>
-          <span class="edge-dist" id="edge-dist"></span>
-        </div>
+      </section>
 
-        <div class="hud-activity hidden" id="hud-activity">
-          <div class="act-name" id="act-name">—</div>
-          <div class="act-progress" id="act-progress">—</div>
-          <div class="act-info" id="act-info">—</div>
-        </div>
-
-        <div class="hud-lift hidden" id="hud-lift">
-          <div class="lift-title"><span id="lift-name">—</span> <span class="lift-kind" id="lift-kind">—</span></div>
-          <div class="lift-row"><span class="lift-time" id="lift-time">0:00</span><span>restantes · arrivée : <b id="lift-arrival">—</b></span></div>
-        </div>
-
-        <div class="hud-dest hidden" id="hud-dest">
-          <div class="dest-label">Point d’arrivée</div>
-          <div class="dest-name" id="dest-name">—</div>
-          <div class="dest-info" id="dest-info">—</div>
-        </div>
-
-        <div class="hud-disc" id="hud-disc"></div>
-        <div class="hud-speed">
-          <div class="hud-speed-value"><span id="hud-speed">0</span><small>km/h</small></div>
-          <div class="hud-speed-bar"><div id="hud-speed-fill"></div></div>
-          <div class="hud-sub" id="hud-dist">0 m parcourus</div>
-        </div>
-        <div class="hud-hint" id="hud-hint"></div>
-        <div class="hud-help">
-          <span><b>1-0</b> discipline</span>
-          <span><b>ZQSD/WASD</b> diriger</span>
-          <span><b>Souris</b> caméra</span>
-          <span><b>Espace</b> saut</span>
-          <span><b>Maj</b> aéro</span>
-          <span><b>Ctrl</b> frein</span>
-          <span><b>R</b> relevé</span>
-          <span><b>V</b> vue</span>
-          <span><b>E</b> remontée / refuge</span>
-          <span><b>M</b> carte</span>
-          <span><b>N</b> mini-carte</span>
-          <span><b>Tab</b> menu</span>
-        </div>
-      </div>
-
-      <div id="toast" class="toast hidden"></div>
-
-      <!-- Fondu au noir (teleportation) -->
-      <div id="fade"></div>
-
-      <!-- Ecran de chargement -->
-      <div id="loading" class="overlay">
-        <div class="card">
-          <h1 class="logo">ALPINE</h1>
-          <p class="tagline">Simulateur de ski 3D en monde ouvert</p>
-          <div class="progress"><div id="loading-fill"></div></div>
-          <p id="loading-text" class="muted">Préparation du terrain…</p>
-        </div>
-      </div>
-
-      <!-- Ecran d'accueil -->
-      <div id="start" class="overlay hidden">
-        <div class="card">
-          <h1 class="logo">ALPINE</h1>
-          <p class="tagline">Massif de la Dent de Valmont</p>
-          <p class="muted" id="start-info">—</p>
-          <div class="row">
-            <button id="btn-start" class="primary">Commencer à skier</button>
-            <button id="btn-start-map">Voir la carte</button>
+      <!-- Menu principal -->
+      <section id="menu" class="menu" aria-label="Menu principal">
+        <header class="topbar">
+          <a class="brand" href="#" aria-label="ALPINE — accueil" id="brand-home">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 48 48" fill="none">
+                <path d="M3 37 17.5 12 25 24.5 31 15l14 22H3Z" fill="currentColor" />
+                <path d="m17.5 12 4.3 7.3-4.2 3.2-3.6-3.4L17.5 12Z" fill="#ff6b2c" />
+                <path d="M3 37c7.5-2.8 13-2.2 19.5 0 6.4 2.1 13.5 2.2 22.5 0v5H3v-5Z" fill="currentColor" opacity=".45" />
+              </svg>
+            </span>
+            <span class="brand-text">
+              <span class="brand-name">ALPINE</span>
+              <span class="brand-place">Dent de Valmont</span>
+            </span>
+          </a>
+          <div class="top-actions">
+            <div class="weather-chip" aria-label="Conditions : beau temps, moins 7 degrés">
+              <span class="live-dot"></span>
+              <span>BLUEBIRD</span>
+              <span class="weather-sep"></span>
+              <span>−7 °C</span>
+              <span class="weather-sep"></span>
+              <span>12:40</span>
+            </div>
+            <button id="menu-sound" class="icon-btn glass" type="button" aria-label="Activer ou couper le son" title="Son">
+              <svg class="ico-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+              <svg class="ico-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="m17 9 5 6m0-6-5 6"/></svg>
+            </button>
           </div>
-          <p class="muted small">Cliquez pour capturer la souris. Appuyez sur <b>Tab</b> à tout moment pour le menu.</p>
+        </header>
+
+        <div class="menu-hero">
+          <div class="eyebrow"><span class="eyebrow-line"></span>MASSIF DE LA DENT DE VALMONT · 2 890 M</div>
+          <h1 class="hero-title">L'HIVER A<br /><span class="accent">SON SOMMET.</span></h1>
+          <p class="hero-copy">
+            Une combe taillée dans la lumière, un manteau de poudreuse et toute la montagne devant vous.
+            Chaussez vos skis, ouvrez la trace.
+          </p>
+          <div class="hero-cta">
+            <button id="btn-start" class="btn btn-primary btn-xl" type="button">
+              <span>Commencer la descente</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
+            </button>
+            <button id="btn-controls" class="btn btn-glass btn-xl" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9"/></svg>
+              <span>Commandes</span>
+            </button>
+          </div>
+          <div class="hero-hint">
+            <span class="keycap">Entrée</span><span>pour partir</span>
+            <span class="hint-dot"></span>
+            <span class="keycap">ZQSD</span><span>ou flèches</span>
+          </div>
         </div>
-      </div>
 
-      <!-- Menu pause -->
-      <div id="menu" class="overlay hidden">
-        <div class="card menu-card">
-          <h2>Menu</h2>
-          <div class="tabs" id="menu-tabs">
-            <button type="button" data-tab="settings" class="active">Réglages</button>
-            <button type="button" data-tab="equipment">Équipement</button>
-            <button type="button" data-tab="activities">Activités</button>
-            <button type="button" data-tab="trails">Pistes</button>
-            <button type="button" data-tab="looks">Tenues</button>
-            <button type="button" data-tab="progress">Progression</button>
+        <aside class="featured-card glass" aria-label="Piste signature">
+          <div class="featured-head">
+            <span class="featured-kicker">PISTE SIGNATURE</span>
+            <span class="open-chip"><i></i>OUVERTE</span>
           </div>
-          <div class="tab-panel" id="tab-settings">
-          <div class="menu-grid">
-            <section>
-              <h3>Caméra</h3>
-              <div class="btn-grid" id="menu-cams"></div>
-              <p class="muted small">Touche <b>V</b> (ou <b>C</b>) pour changer de vue, molette pour la distance.</p>
-            </section>
-            <section>
-              <h3>Qualité graphique</h3>
-              <div class="btn-grid" id="menu-quality"></div>
-              <h3>Vue (souris)</h3>
-              <label class="slider-label">Sensibilité <span id="menu-sens-val">1.0</span>
-                <input id="menu-sens" type="range" min="0.2" max="3" step="0.1" value="1" />
-              </label>
-              <label class="chk"><input id="menu-invert-y" type="checkbox" /> Inverser l’axe Y (souris)</label>
-              <label class="chk"><input id="menu-minimap" type="checkbox" /> Afficher la mini-carte en jeu (N)</label>
-              <h3>Performance</h3>
-              <p class="perf-line" id="menu-perf">— i/s</p>
-              <div class="btn-col">
-                <button type="button" id="btn-perf-test">Tester 10 secondes</button>
-              </div>
-              <p class="muted small" id="menu-perf-result">Lancez un test de 10 secondes : i/s moyen, minimum et preset utilisé.</p>
-            </section>
-            <section>
-              <h3>Météo et heure</h3>
-              <label class="slider-label">Météo
-                <select id="menu-weather">
-                  <option value="auto">Dynamique (change seule)</option>
-                  <option value="clear">Grand beau</option>
-                  <option value="cloudy">Nuageux</option>
-                  <option value="fog">Brouillard</option>
-                  <option value="snow-light">Neige faible</option>
-                  <option value="snow-medium">Neige moyenne</option>
-                  <option value="snow-heavy">Neige forte</option>
-                  <option value="storm">Tempête de neige</option>
-                </select>
-              </label>
-              <label class="chk"><input id="menu-time-dynamic" type="checkbox" checked /> Heure dynamique (départ : heure réelle)</label>
-              <label class="slider-label">Heure <span id="menu-hour-val">09:00</span>
-                <input id="menu-hour" type="range" min="0" max="24" step="0.25" value="9" />
-              </label>
-              <label class="chk"><input id="menu-headlamp" type="checkbox" checked /> Phare du joueur la nuit</label>
-              <p class="muted small">La neige fraîche rend la piste poudreuse (plus lente en ligne droite, plus tolérante) ; la glace reste rapide et exigeante. Le vent déporte le wingsuit et le parapente.</p>
-            </section>
-            <section>
-              <h3>Audio</h3>
-              <label class="chk"><input id="menu-audio-mute" type="checkbox" /> Couper tous les sons</label>
-              <label class="slider-label">Ambiance <span id="menu-amb-val">70</span>
-                <input id="menu-amb" type="range" min="0" max="100" step="1" value="70" />
-              </label>
-              <label class="slider-label">Effets <span id="menu-fx-val">80</span>
-                <input id="menu-fx" type="range" min="0" max="100" step="1" value="80" />
-              </label>
-              <label class="slider-label">Interface <span id="menu-ui-val">60</span>
-                <input id="menu-ui" type="range" min="0" max="100" step="1" value="60" />
-              </label>
-              <p class="muted small" id="menu-audio-note">Le son démarre après votre premier clic ou touche (pas de lecture bloquée).</p>
-            </section>
-            <section>
-              <h3>Actions</h3>
-              <div class="btn-col">
-                <button id="btn-resume" class="primary">Reprendre</button>
-                <button id="btn-checkpoint">Reprendre au dernier refuge</button>
-                <button id="btn-restart">Retour au départ</button>
-                <button id="btn-map-menu">Ouvrir la carte</button>
-              </div>
-            </section>
-            <section>
-              <h3>Commandes</h3>
-              <table class="keys">
-                <tr><td>ZQSD / WASD</td><td>Diriger (transfert d'appui)</td></tr>
-                <tr><td>W / Z</td><td>Pousser avec les bâtons</td></tr>
-                <tr><td>S</td><td>Dérapage contrôlé</td></tr>
-                <tr><td>Maj</td><td>Position aérodynamique</td></tr>
-                <tr><td>Ctrl / X</td><td>Freinage chasse-neige</td></tr>
-                <tr><td>Espace</td><td>Saut</td></tr>
-                <tr><td>1 à 6, 7 VTT, 8 speed riding, 9 patinage, 0 alpinisme</td><td>Changer de discipline</td></tr>
-                <tr><td>R</td><td>Se relever</td></tr>
-                <tr><td>V (ou C)</td><td>Changer de vue</td></tr>
-                <tr><td>E</td><td>Embarquer / refuge</td></tr>
-                <tr><td>M</td><td>Carte</td></tr>
-                <tr><td>N</td><td>Mini-carte</td></tr>
-                <tr><td>Tab</td><td>Menu / pause</td></tr>
-              </table>
-            </section>
-
-            <section class="span-2">
-              <h3>Remappage clavier</h3>
-              <div class="kb-row">
-                <span class="kb-label">Profil clavier</span>
-                <span class="seg" id="menu-layout">
-                  <button type="button" data-layout="azerty">AZERTY</button>
-                  <button type="button" data-layout="qwerty">QWERTY</button>
-                </span>
-                <button type="button" id="btn-keys-reset">Tout remettre par défaut</button>
-              </div>
-              <p class="muted small">Cliquez sur une touche puis appuyez sur la nouvelle touche. Les touches sont des touches physiques : sur AZERTY, la touche « Z » est au même endroit que « W » sur QWERTY. <b>Échap</b> n’est pas assignable. Un conflit (touche déjà utilisée) est refusé.</p>
-              <div class="key-rows" id="menu-actions"></div>
-            </section>
-
-            <section class="span-2">
-              <h3>Manette</h3>
-              <div class="pad-row">
-                <label class="chk"><input id="menu-pad-enabled" type="checkbox" checked /> Activer la manette</label>
-                <span class="muted small" id="menu-pad-status">Aucune manette détectée</span>
-              </div>
-              <div class="pad-grid">
-                <label class="slider-label">Zone morte <span id="menu-pad-dz-val">0.20</span>
-                  <input id="menu-pad-dz" type="range" min="0.05" max="0.5" step="0.01" value="0.2" />
-                </label>
-                <label class="slider-label">Sensibilité stick droit <span id="menu-pad-sens-val">1.0</span>
-                  <input id="menu-pad-sens" type="range" min="0.2" max="3" step="0.1" value="1" />
-                </label>
-              </div>
-              <div class="pad-row">
-                <label class="chk"><input id="menu-pad-invert" type="checkbox" /> Inverser l’axe Y (manette)</label>
-                <label class="chk"><input id="menu-pad-vibrate" type="checkbox" checked /> Vibrations</label>
-              </div>
-              <p class="muted small">Stick gauche : diriger / avancer / reculer · stick droit : caméra · gâchettes : avancer (RT) et frein (LT) · croix : diriger, sauter (haut) et reculer (bas). Les boutons se remappent ci-dessous (cliquez puis appuyez sur un bouton de la manette ; Échap annule).</p>
-              <div class="key-rows" id="menu-pad-keys"></div>
-              <button type="button" id="btn-pad-reset">Réinitialiser les boutons de la manette</button>
-            </section>
-
-            <section class="span-2">
-              <h3>Sauvegarde et profils</h3>
-              <div class="save-profiles" id="menu-profiles"></div>
-              <div class="save-row">
-                <input id="menu-profile-name" type="text" maxlength="24" placeholder="Nom du nouveau profil" aria-label="Nom du nouveau profil" />
-                <button type="button" id="btn-profile-create">Créer un profil</button>
-              </div>
-              <div class="save-row">
-                <button type="button" id="btn-save-export">Exporter la sauvegarde (.json)</button>
-                <button type="button" id="btn-save-import">Importer un fichier…</button>
-                <input id="menu-save-file" type="file" accept="application/json,.json" hidden />
-              </div>
-              <p class="muted small" id="menu-save-note">Progression conservée dans IndexedDB (miroir localStorage). Format exporté : <b>alpine-save v4</b> (XP, crédits, déblocages, collections, records, tenues, objectifs, équipement). L’import demande confirmation avant d’écraser le profil actif. Changer de profil recharge la page.</p>
-            </section>
-          </div>
-          </div>
-
-          <div class="tab-panel hidden" id="tab-equipment">
-            <p class="muted" id="equip-credits">Crédits : 0</p>
-            <div class="equip-grid" id="equip-grid"></div>
-          </div>
-
-          <div class="tab-panel hidden" id="tab-activities">
-            <p class="muted" id="act-credits">Crédits : 0 — records locaux enregistrés sur cet appareil.</p>
-            <div class="act-list" id="act-list"></div>
-          </div>
-
-          <div class="tab-panel hidden" id="tab-trails">
-            <p class="muted" id="trail-count">—</p>
-            <div class="trail-filters" id="trail-filters"></div>
-            <div class="trail-list" id="trail-list"></div>
-          </div>
-
-          <div class="tab-panel hidden" id="tab-looks">
-            <div class="looks-wrap">
-              <div class="looks-preview">
-                <canvas id="look-preview" width="360" height="420"></canvas>
-                <div class="looks-disc" id="look-disc"></div>
-              </div>
-              <div class="looks-side">
-                <p class="muted" id="look-credits">Crédits : 0</p>
-                <div class="look-cats" id="look-cats"></div>
-                <div class="look-items" id="look-items"></div>
-                <p class="muted small" id="look-note"></p>
-              </div>
+          <div class="featured-main">
+            <span class="trail-badge trail-badge-blue" aria-hidden="true">B</span>
+            <div>
+              <div class="featured-diff">Piste bleue · Damée</div>
+              <div class="featured-name">Combe du Chamois</div>
             </div>
           </div>
+          <div class="featured-stats">
+            <div><b id="menu-length">1,3 km</b><span>Longueur</span></div>
+            <div><b>390 m</b><span>Dénivelé</span></div>
+            <div><b>18°</b><span>Pente moyenne</span></div>
+          </div>
+          <div class="featured-profile" aria-hidden="true">
+            <svg viewBox="0 0 320 66" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="profileFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#5ba8ff" stop-opacity=".55" />
+                  <stop offset="1" stop-color="#5ba8ff" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <path d="M4 12 C 42 17, 58 34, 96 32 S 150 16, 184 30 S 238 52, 272 46 S 304 55, 316 58 L 316 64 L 4 64 Z" fill="url(#profileFill)" />
+              <path d="M4 12 C 42 17, 58 34, 96 32 S 150 16, 184 30 S 238 52, 272 46 S 304 55, 316 58" fill="none" stroke="#9fd0ff" stroke-width="2.2" stroke-linecap="round" />
+              <circle cx="4" cy="12" r="4" fill="#ff7a3d" stroke="#fff" stroke-width="1.6" />
+            </svg>
+            <div class="profile-labels"><span>DÉPART · 640 M</span><span>ARRIVÉE · 250 M</span></div>
+          </div>
+        </aside>
 
-          <div class="tab-panel hidden" id="tab-progress">
-            <div id="prog-head"></div>
-            <div class="prog-grid">
-              <section>
-                <h3>Déblocages</h3>
-                <div id="prog-unlocks"></div>
-              </section>
-              <section>
-                <h3>Collections</h3>
-                <div id="prog-collections"></div>
-                <h3>Records</h3>
-                <div id="prog-records"></div>
-              </section>
-              <section class="span-2">
-                <h3>Objectifs</h3>
-                <div id="prog-objectives"></div>
-              </section>
+        <footer class="menu-footer">
+          <span class="footer-coord">45°58′ N — 06°52′ E</span>
+          <span class="footer-note">Glisse libre · Monde ouvert · PC &amp; mobile</span>
+        </footer>
+      </section>
+
+      <!-- Panneau commandes -->
+      <div id="controls-sheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="controls-title">
+        <div class="sheet-backdrop" data-close-sheet></div>
+        <div class="sheet-card glass-solid">
+          <button class="sheet-close icon-btn" id="btn-controls-close" type="button" aria-label="Fermer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+          <div class="eyebrow"><span class="eyebrow-line"></span>PRISE EN MAIN</div>
+          <h2 id="controls-title">Commandes</h2>
+          <div class="controls-grid">
+            <div class="control-row">
+              <div class="control-keys"><span class="keycap">Z</span><span class="keycap">Q</span><span class="keycap">S</span><span class="keycap">D</span><span class="or">ou</span><span class="keycap">↑</span><span class="keycap">←</span><span class="keycap">↓</span><span class="keycap">→</span></div>
+              <div class="control-label"><b>Diriger &amp; glisser</b><span>Haut : recherche de vitesse · Bas : frein · Gauche / droite : virages.</span></div>
+            </div>
+            <div class="control-row">
+              <div class="control-keys"><span class="keycap wide">Espace</span></div>
+              <div class="control-label"><b>Sauter</b><span>Maintiens gauche ou droite en l'air pour un 360.</span></div>
+            </div>
+            <div class="control-row">
+              <div class="control-keys"><span class="keycap">C</span></div>
+              <div class="control-label"><b>Changer de caméra</b><span>Vue d'ensemble, poursuite rapprochée, panorama.</span></div>
+            </div>
+            <div class="control-row">
+              <div class="control-keys"><span class="keycap">R</span></div>
+              <div class="control-label"><b>Repli sur la piste</b><span>Vous replace au centre de la piste, face à la descente.</span></div>
+            </div>
+            <div class="control-row">
+              <div class="control-keys"><span class="keycap wide">Échap</span></div>
+              <div class="control-label"><b>Pause</b><span>Son, caméra, recommencer ou revenir au menu.</span></div>
+            </div>
+          </div>
+          <div class="controls-mobile-note">
+            <b>Sur téléphone</b>
+            <span>Joystick à gauche : pousse vers le haut pour partir, incline à gauche ou à droite pour tourner, tire vers le bas pour freiner. Bouton <b>SAUT</b> à droite, <b>REPLI</b> juste au-dessus. Une manette Bluetooth fonctionne aussi.</span>
+          </div>
+          <button id="btn-controls-ready" class="btn btn-primary btn-wide" type="button">C'est parti <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+        </div>
+      </div>
+
+      <!-- HUD en jeu -->
+      <section id="hud" class="hud" aria-label="Interface de jeu">
+        <div class="trail-card glass">
+          <span class="trail-badge trail-badge-blue" id="hud-trail-badge" aria-hidden="true">B</span>
+          <div class="trail-card-body">
+            <div class="trail-kicker">
+              <span id="hud-difficulty">PISTE BLEUE</span>
+              <span id="offpiste-chip" class="offpiste-chip">HORS-PISTE</span>
+            </div>
+            <div class="trail-name" id="hud-trail-name">Combe du Chamois</div>
+            <div class="trail-progress-line">
+              <div class="trail-progress-track"><i id="hud-progress-bar"></i></div>
+              <span id="hud-progress-label">0 %</span>
             </div>
           </div>
         </div>
+
+        <div class="hud-top-right">
+          <div class="hud-actions">
+            <button id="btn-hud-camera" class="icon-btn glass" type="button" aria-label="Changer de caméra" title="Caméra (C)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5h3l1.4-2h8.2l1.4 2h3v11h-17v-11Z"/><circle cx="12" cy="13" r="3.4"/></svg>
+            </button>
+            <button id="btn-hud-sound" class="icon-btn glass" type="button" aria-label="Activer ou couper le son" title="Son">
+              <svg class="ico-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+              <svg class="ico-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="m17 9 5 6m0-6-5 6"/></svg>
+            </button>
+            <button id="btn-hud-pause" class="icon-btn glass" type="button" aria-label="Mettre en pause" title="Pause (Échap)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M8 5v14M16 5v14"/></svg>
+            </button>
+          </div>
+          <div class="minimap-wrap glass">
+            <canvas id="minimap-canvas" aria-label="Mini-carte de la piste"></canvas>
+            <div class="minimap-label"><span>RADAR</span><i></i><b id="minimap-mode">PISTE</b></div>
+          </div>
+        </div>
+
+        <div class="speed-pod glass">
+          <div class="speed-main">
+            <span id="hud-speed">0</span>
+            <span class="speed-unit">KM/H</span>
+          </div>
+          <div class="speed-side">
+            <div class="speed-row"><span class="label">CHRONO</span><span id="hud-timer">00:00.0</span></div>
+            <div class="speed-row speed-alt"><span class="label">ALTITUDE</span><span id="hud-altitude">640 M</span></div>
+            <div class="speed-track"><i id="hud-speed-bar"></i></div>
+          </div>
+        </div>
+
+        <div id="hud-toast" class="toast" role="status" aria-live="polite"></div>
+
+        <div id="hud-prompt" class="prompt glass">
+          <span class="prompt-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+          </span>
+          <span id="hud-prompt-text">Pousse vers le haut ou appuie sur Z pour t'élancer</span>
+        </div>
+
+        <div class="desktop-hints" aria-hidden="true">
+          <span><span class="keycap">ZQSD</span> Diriger</span>
+          <span><span class="keycap">Espace</span> Sauter</span>
+          <span><span class="keycap">C</span> Caméra</span>
+          <span><span class="keycap">R</span> Repli</span>
+        </div>
+
+        <!-- Commandes tactiles -->
+        <div class="touch-ui">
+          <div id="joystick" class="joystick" aria-label="Joystick : diriger, pousser vers le haut pour accélérer, vers le bas pour freiner">
+            <div class="joy-ring"></div>
+            <div class="joy-marks" aria-hidden="true">
+              <span class="jm-up">▲</span><span class="jm-down">▼</span><span class="jm-left">◀</span><span class="jm-right">▶</span>
+            </div>
+            <div id="joy-knob" class="joy-knob">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M6 10l6-6 6 6M6 14l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="touch-buttons">
+            <button id="btn-touch-recover" class="touch-btn touch-small glass" type="button" aria-label="Repli sur la piste ou relevé">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v5h5"/></svg>
+              <span id="touch-recover-label">REPLI</span>
+            </button>
+            <button id="btn-touch-jump" class="touch-btn touch-jump" type="button" aria-label="Sauter">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+              <span id="touch-jump-label">SAUT</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pause -->
+      <div id="pause-overlay" class="overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <div class="pause-card glass-solid">
+          <div class="eyebrow"><span class="eyebrow-line"></span>PAUSE</div>
+          <h2 id="pause-title">Descente en pause</h2>
+          <p class="pause-sub">Combe du Chamois · Piste bleue</p>
+          <div class="pause-stats">
+            <div><span>CHRONO</span><b id="pause-time">00:00.0</b></div>
+            <div><span>VITESSE MAX</span><b id="pause-max">0 KM/H</b></div>
+            <div><span>CHUTES</span><b id="pause-crashes">0</b></div>
+          </div>
+          <div class="pause-actions">
+            <button id="btn-resume" class="btn btn-primary btn-wide" type="button">Reprendre la descente</button>
+            <button id="btn-restart" class="btn btn-glass btn-wide" type="button">Recommencer</button>
+            <button id="btn-quit" class="btn btn-ghost btn-wide" type="button">Retour à l'accueil</button>
+          </div>
+          <div class="pause-toggles">
+            <button id="btn-pause-sound" class="toggle-row" type="button"><span>Son</span><b>Activé</b></button>
+            <button id="btn-pause-camera" class="toggle-row" type="button"><span>Caméra</span><b>Vue d'ensemble</b></button>
+          </div>
+          <div class="pause-help">ZQSD / flèches : skier · Espace : saut · C : caméra · R : repli</div>
+        </div>
       </div>
 
-      <!-- Carte -->
-      <div id="map" class="overlay hidden">
-        <div class="card map-card">
-          <div class="map-head">
-            <h2>Carte du domaine</h2>
-            <span class="muted" id="map-pos">—</span>
+      <!-- Arrivée -->
+      <div id="finish-overlay" class="overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="finish-title">
+        <div class="finish-card glass-solid">
+          <div class="finish-top">
+            <div class="eyebrow"><span class="eyebrow-line"></span>ARRIVÉE · COMBE DU CHAMOIS</div>
+            <div class="finish-medal" aria-hidden="true">
+              <svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="21" stroke="currentColor" stroke-width="2.5"/><path d="m15 25 6 6 12-14" stroke="#ff7a3d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
           </div>
-          <canvas id="map-canvas" width="720" height="720"></canvas>
-          <p class="muted small">Massifs alpins fictifs — 48 × 48 km. Fermez avec <b>M</b>, <b>Échap</b> ou le bouton.</p>
-          <button id="btn-map-close">Fermer la carte</button>
+          <h2 id="finish-title">Belle descente.</h2>
+          <div class="finish-time-wrap">
+            <span class="finish-time-label">TEMPS</span>
+            <span id="finish-time" class="finish-time">00:00.0</span>
+            <span id="finish-record" class="finish-record">Nouveau record</span>
+          </div>
+          <div class="finish-stats">
+            <div><span>VITESSE MAX</span><b id="finish-max">0 km/h</b></div>
+            <div><span>CHUTES</span><b id="finish-crashes">0</b></div>
+            <div><span>MEILLEUR TEMPS</span><b id="finish-best">—</b></div>
+          </div>
+          <div class="finish-actions">
+            <button id="btn-replay" class="btn btn-primary btn-xl" type="button">Refaire la descente</button>
+            <button id="btn-finish-continue" class="btn btn-glass btn-xl" type="button">Continuer en libre</button>
+          </div>
+          <button id="btn-finish-menu" class="finish-menu-link" type="button">Retour à l'accueil</button>
+        </div>
+      </div>
+
+      <!-- Erreur fatale (WebGL indisponible) -->
+      <div id="fatal" class="fatal" hidden>
+        <div class="fatal-card glass-solid">
+          <div class="eyebrow"><span class="eyebrow-line"></span>ALPINE</div>
+          <h2>Impossible de lancer la 3D.</h2>
+          <p id="fatal-message">Votre navigateur ne semble pas prendre en charge WebGL 2. Essayez un navigateur récent ou activez l'accélération matérielle.</p>
+          <button class="btn btn-primary" type="button" onclick="location.reload()">Réessayer</button>
         </div>
       </div>
     </div>
-    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

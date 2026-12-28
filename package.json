@@ -1,13 +1,13 @@
 {
-  "name": "alpine",
+  "name": "alpine-valmont",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Alpine - simulateur de ski 3D en monde ouvert pour navigateur PC",
+  "description": "ALPINE — simulation de ski 3D open world dans le navigateur (Lot 1 : fondation et direction artistique)",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview",
+    "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

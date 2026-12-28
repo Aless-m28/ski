@@ -1,14 +1,25 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig } from 'vite';
 
-// Alpine est heberge sur GitHub Pages sous https://aless-m28.github.io/ski/
+// Base relative : le site fonctionne sur GitHub Pages (/ski/) comme en local.
+// L'hôte de prévisualisation est fourni par variable d'environnement au lancement du serveur.
+const previewHosts = (process.env.PREVIEW_ALLOWED_HOSTS ?? '')
+  .split(',')
+  .map((host) => host.trim())
+  .filter(Boolean);
+
 export default defineConfig({
-  base: '/ski/',
+  base: './',
   build: {
     target: 'es2022',
-    chunkSizeWarningLimit: 1600,
+    sourcemap: false,
+    chunkSizeWarningLimit: 1400,
   },
-  test: {
-    environment: 'node',
-    include: ['tests/**/*.test.ts'],
+  server: {
+    host: '0.0.0.0',
+    allowedHosts: previewHosts,
+  },
+  preview: {
+    host: '0.0.0.0',
+    allowedHosts: previewHosts,
   },
 });
