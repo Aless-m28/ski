@@ -90,7 +90,7 @@ Une activité dure 1 à 3 min, une descente 1 à 2 min. Il n’y a pas de conten
 ### Carte, lisibilité et finitions
 
 - La carte remplit tout son cadre en largeur, avec fond topographique (relief ombré + courbes de niveau), zoom molette / pincement / boutons `+`, `−`, recentrer, et glisser-déposer.
-- **Niveau de détail** : au dézoom, seules les pistes majeures (42 max : signature, Combe du Chamois, noires, jaunes puis rouges) sont tracées ; les 260 pistes apparaissent en zoom rapproché.
+- **Niveau de détail** : au dézoom, seules les 52 pistes majeures (signature, Combe du Chamois, noires et jaunes) sont tracées ; les 260 pistes apparaissent en zoom rapproché.
 - **Libellés** : placement en espace écran avec détection de collision ; les noms qui se chevauchent sont décalés ou masqués.
 - Écrans de fin de piste et de défi refaits (médailles, tags, récompenses, animations), transitions douces, textes et polices harmonisés ; vérifié sans débordement horizontal en 320 px, 390×844 et 844×390.
 
@@ -224,5 +224,5 @@ Ce qui reste perfectible ou volontairement simplifié :
 - **Vol** : wingsuit et parapente sont simplifiés (pas de collisions avec les arbres ou les falaises en vol, pas de cordes ni de pilotage de voile détaillé) ; les thermiques sont des cylindres ascendants.
 - **Escalade** : progression scénarisée sur les 16 prises (pas de grimpe libre ni de corde physique).
 - **Préréglage graphique à chaud** : le relief et la végétation complets suivent le preset au rechargement ; les déblocages restent cosmétiques ; les remontées sont des trajets animés scénarisés.
-- **Carte** : au dézoom, 42 pistes majeures sont tracées ; les 260 apparaissent en zoom rapproché. Les libellés en collision sont masqués plutôt qu’empilés.
+- **Carte** : au dézoom, 52 pistes majeures sont tracées ; les 260 apparaissent en zoom rapproché. Les libellés en collision sont masqués plutôt qu’empilés.
 - **Durée de vie** : les estimations 45 min–1 h 30 / 2–4 h / 6–12 h sont indicatives et dépendent du niveau du joueur ; rien n’est infini.
