@@ -1,6 +1,7 @@
 import type { Quality } from '../world/TerrainStreamer';
 import { DISCIPLINE_IDS, type DisciplineId } from '../disciplines/types';
 import type { PostOptions } from '../render/PostFX';
+import { realHour, WEATHER_IDS, type WeatherId } from './Weather';
 import {
   ACTIONS,
   UNBINDABLE_KEYS,
@@ -112,7 +113,7 @@ export const DEFAULT_DISCIPLINE_KEYS: Record<DisciplineId, string> = {
 
 /**
  * Touches historiquement reservees (touches de commandes du jeu).
- * Conservé pour compatibilité : seules Escape et les codes inconnus ne sont plus assignables.
+ * Conserve pour compatibilite : seules Escape et les codes inconnus ne sont plus assignables.
  */
 export const RESERVED_KEYS = new Set([
   'Escape',
@@ -156,8 +157,29 @@ export interface GamepadSettings {
   bindings: PadBindings;
 }
 
+export interface WeatherSettings {
+  /** Meteo dynamique (change toute seule) ou fixe (entrainement). */
+  auto: boolean;
+  fixed: WeatherId;
+  /** Heure qui avance (depart : heure reelle de l'ordinateur) ou fixe. */
+  dynamicTime: boolean;
+  /** Heure fixe (0..24), utilisee quand dynamicTime est faux. */
+  hour: number;
+  /** Phare du joueur allume la nuit. */
+  headlamp: boolean;
+}
+
+export interface AudioSettings {
+  ambience: number;
+  effects: number;
+  ui: number;
+  muted: boolean;
+}
+
 export interface SettingsData {
   quality: QualityName;
+  weather: WeatherSettings;
+  audio: AudioSettings;
   camera: CameraMode;
   /** Sensibilite souris (0.2 a 3). */
   sensitivity: number;
@@ -179,9 +201,29 @@ const STORAGE_KEY = 'alpine.settings.v2';
 /** Anciens reglages v1 (lus une fois pour migrer). */
 const LEGACY_KEY = 'alpine.settings.v1';
 
+/** Preset detecte au premier lancement : mobile -> Basse, PC -> Haute. */
+export function detectQuality(): QualityName {
+  try {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    const coarse = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (coarse && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1);
+    if (mobile) return 'low';
+    if (ua === '' || /Node\.js/i.test(ua)) return 'medium';
+    return 'high';
+  } catch {
+    return 'medium';
+  }
+}
+
+function defaultWeather(): WeatherSettings {
+  return { auto: true, fixed: 'clear', dynamicTime: true, hour: realHour(), headlamp: true };
+}
+
 function defaultData(): SettingsData {
   return {
-    quality: 'medium',
+    quality: 'high',
+    weather: defaultWeather(),
+    audio: { ambience: 0.7, effects: 0.8, ui: 0.6, muted: false },
     camera: 'third',
     sensitivity: 1,
     invertY: false,
@@ -205,6 +247,8 @@ export class Settings {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) {
+        // Premier lancement : preset graphique detecte selon l'appareil.
+        this.data.quality = detectQuality();
         this.loadLegacy();
         return;
       }
@@ -217,6 +261,21 @@ export class Settings {
       if (typeof parsed.invertY === 'boolean') this.data.invertY = parsed.invertY;
       if (parsed.keyboardLayout === 'azerty' || parsed.keyboardLayout === 'qwerty') this.data.keyboardLayout = parsed.keyboardLayout;
       if (typeof parsed.minimap === 'boolean') this.data.minimap = parsed.minimap;
+      const wd = parsed.weather as Partial<WeatherSettings> | undefined;
+      if (wd && typeof wd === 'object') {
+        if (typeof wd.auto === 'boolean') this.data.weather.auto = wd.auto;
+        if (typeof wd.fixed === 'string' && (WEATHER_IDS as string[]).includes(wd.fixed)) this.data.weather.fixed = wd.fixed;
+        if (typeof wd.dynamicTime === 'boolean') this.data.weather.dynamicTime = wd.dynamicTime;
+        if (typeof wd.hour === 'number' && wd.hour >= 0 && wd.hour <= 24) this.data.weather.hour = wd.hour;
+        if (typeof wd.headlamp === 'boolean') this.data.weather.headlamp = wd.headlamp;
+      }
+      const au = parsed.audio as Partial<AudioSettings> | undefined;
+      if (au && typeof au === 'object') {
+        if (typeof au.ambience === 'number') this.data.audio.ambience = Math.max(0, Math.min(1, au.ambience));
+        if (typeof au.effects === 'number') this.data.audio.effects = Math.max(0, Math.min(1, au.effects));
+        if (typeof au.ui === 'number') this.data.audio.ui = Math.max(0, Math.min(1, au.ui));
+        if (typeof au.muted === 'boolean') this.data.audio.muted = au.muted;
+      }
       this.data.bindings = normalizeBindings(parsed.bindings);
       if (parsed.keys && typeof parsed.keys === 'object') {
         for (const d of DISCIPLINE_IDS) {
@@ -276,6 +335,11 @@ export class Settings {
       const k = this.data.bindings[`disc:${d}` as ActionId][0];
       if (k) this.data.keys[d] = k;
     }
+  }
+
+  /** Libelle du preset graphique courant (test de performance, HUD). */
+  qualityLabel(): string {
+    return QUALITY_PRESETS[this.data.quality].label;
   }
 
   /** Libelle d'une touche selon le profil de clavier courant. */
