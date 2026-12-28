@@ -75,8 +75,8 @@ export const BOARD = {
   pushAccel: 1.5,
   skidScrub: 0.45,
   crashImpactSpeed: 12.5,
-  recoverDelay: 0.4,
-  autoRecover: 4.0,
+  recoverDelay: 0.25,
+  autoRecover: 2.5,
 } as const;
 
 const LIMIT = 24000 - 150;
@@ -129,6 +129,8 @@ export class SnowboardPhysics implements Controller<BoardState> {
   /** [maniabilite, freestyle, stabilite] 0..1. */
   private stats: [number, number, number] = [0.4, 0.4, 0.4];
   public probe: CollisionProbe | null;
+  /** Court delai apres un releve pendant lequel aucune chute ne peut etre declenchee. */
+  private grace = 0;
 
   constructor(
     public terrain: TerrainLike,
@@ -169,6 +171,7 @@ export class SnowboardPhysics implements Controller<BoardState> {
     s.crashTimer = 0;
     s.crashReason = '';
     s.crashSpin = 0;
+    this.grace = 0;
     s.jumpCooldown = 0;
     s.jumpLatch = false;
     s.slip = 0;
@@ -183,7 +186,52 @@ export class SnowboardPhysics implements Controller<BoardState> {
     s.agl = 0;
   }
 
-  private recover(s: BoardState): void {
+  /** Ecarte la planche de l'obstacle de la chute : point libre vers le bas de la pente (12 m max). */
+  private nudgeDownhill(s: BoardState, probe: CollisionProbe | null): void {
+    const T = this.terrain;
+    if (!probe) return;
+    const hitAt = (x: number, z: number): boolean => !!probe(x, z, T.heightAt(x, z) + 0.7, 0.4);
+    const n = T.normalAt(s.pos.x, s.pos.z, nrm);
+    let dx = n.x;
+    let dz = n.z;
+    let dl = Math.hypot(dx, dz);
+    if (dl < 1e-4) {
+      dx = Math.sin(s.yaw);
+      dz = Math.cos(s.yaw);
+      dl = 1;
+    }
+    dx /= dl;
+    dz /= dl;
+    // Un obstacle peut etre juste devant (le vehicule s arrete au contact) : on recule aussi
+    // quand le point courant est libre mais qu un obstacle est proche vers le bas de la pente.
+    const blocked = (x: number, z: number): boolean => hitAt(x, z) || hitAt(x + dx * 0.75, z + dz * 0.75) || hitAt(x + dx * 1.5, z + dz * 1.5);
+    if (!blocked(s.pos.x, s.pos.z)) return;
+    const x0 = s.pos.x;
+    const z0 = s.pos.z;
+    for (const a of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI]) {
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const ux = dx * ca - dz * sa;
+      const uz = dx * sa + dz * ca;
+      for (let d = 1; d <= 12; d += 0.5) {
+        const nx = clamp(x0 + ux * d, -LIMIT, LIMIT);
+        const nz = clamp(z0 + uz * d, -LIMIT, LIMIT);
+        if (!hitAt(nx, nz) && !hitAt(nx + ux * 0.7, nz + uz * 0.7)) {
+          s.pos.x = nx;
+          s.pos.z = nz;
+          s.pos.y = T.heightAt(nx, nz);
+          return;
+        }
+      }
+    }
+    s.pos.x = clamp(x0 + dx * 2, -LIMIT, LIMIT);
+    s.pos.z = clamp(z0 + dz * 2, -LIMIT, LIMIT);
+    s.pos.y = T.heightAt(s.pos.x, s.pos.z);
+  }
+
+  private recover(s: BoardState, probe: CollisionProbe | null = null): void {
+    this.nudgeDownhill(s, probe ?? this.probe);
+    this.grace = 0.7;
     this.terrain.normalAt(s.pos.x, s.pos.z, nrm);
     const sinSlope = Math.hypot(nrm.x, nrm.z);
     if (sinSlope > 0.03) s.yaw = Math.atan2(nrm.x, nrm.z);
@@ -241,6 +289,7 @@ export class SnowboardPhysics implements Controller<BoardState> {
     s.jumpCooldown = Math.max(0, s.jumpCooldown - dt);
     s.snow = ctx.snow;
     const probe = this.probe ?? ctx.probe;
+    if (this.grace > 0) this.grace = Math.max(0, this.grace - dt);
 
     // --------------------------------------------------------------- chute
     if (s.mode === 'crashed') {
@@ -266,7 +315,7 @@ export class SnowboardPhysics implements Controller<BoardState> {
       s.pitch = damp(s.pitch, 0, 5, dt);
       s.agl = 0;
       if ((input.recover && s.crashTimer >= BOARD.recoverDelay) || s.crashTimer >= BOARD.autoRecover) {
-        this.recover(s);
+        this.recover(s, probe);
       }
       return;
     }
@@ -330,7 +379,7 @@ export class SnowboardPhysics implements Controller<BoardState> {
         const badYaw = yawErr > 1.25 && yawErr < Math.PI - 0.45;
         const heavy = impact > BOARD.crashImpactSpeed * this.stabMul || (badYaw && impact > 2.5);
         s.pos.y = gh;
-        if (heavy) {
+        if (heavy && this.grace <= 0) {
           this.crash(s, 'Réception ratée', steerIn >= 0 ? 2.4 : -2.4);
           s.pos.y = gh;
           s.speed = Math.hypot(s.vel.x, s.vel.z);
@@ -499,7 +548,7 @@ export class SnowboardPhysics implements Controller<BoardState> {
     }
 
     // ------------------------------------------------------------ obstacles
-    if (probe) {
+    if (probe && this.grace <= 0) {
       const hit = probe(s.pos.x, s.pos.z, s.pos.y + 0.7, 0.4);
       if (hit) {
         const spin = s.slip > 0 ? 2.6 : -2.6;
