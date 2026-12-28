@@ -120,7 +120,7 @@ describe('Destinations teleportables de la carte', () => {
   });
 
   it('les groupes sont ordonnes (depart, sommets, refuges, remontees, vol, park, activites)', () => {
-    const order = ['Départ', 'Sommets', 'Refuges', 'Remontées', 'Zones de vol', 'Snowpark & freeride', 'Départs d’activités'];
+    const order = ['Départ', 'Sommets', 'Refuges', 'Remontées', 'Zones de vol', 'Snowpark & freeride', 'VTT, glace & montagne', 'Départs d’activités'];
     let last = -1;
     for (const d of dests) {
       const idx = order.indexOf(d.group);
