@@ -143,9 +143,9 @@ export class MapView {
           if (first) this.select(first.id);
         }
       } else if (e.key === '+' || e.key === '=') {
-        this.setZoom(this.zoom * 1.3);
+        this.setZoom(this.zoom * 1.25);
       } else if (e.key === '-') {
-        this.setZoom(this.zoom / 1.3);
+        this.setZoom(this.zoom / 1.25);
       }
     });
   }
@@ -690,7 +690,8 @@ export class MapView {
       if (!this.visible) return;
       e.preventDefault();
       const p = this.toMap(e.clientX, e.clientY);
-      const factor = e.deltaY < 0 ? 1.22 : 1 / 1.22;
+      // Pas doux : environ x1,1 par cran (les boutons + / - gardent les grands sauts).
+      const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
       this.setZoom(this.zoom * factor, p.x, p.y);
     }, { passive: false });
 
@@ -955,7 +956,9 @@ export class MapView {
     ctx.setTransform(z, 0, 0, z, ox, oy);
     if (this.base) {
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(this.base, 0, 0);
+      ctx.imageSmoothingQuality = 'high';
+      // Fond haute definition (2048 px) dessine dans le repere logique (0..MAP_SIZE).
+      ctx.drawImage(this.base, 0, 0, MAP_SIZE, MAP_SIZE);
     }
     // Cadre : domaine.
     ctx.strokeStyle = 'rgba(255,255,255,0.5)';
@@ -965,7 +968,10 @@ export class MapView {
     const vr = this.viewRect();
     // Calques : remontees, pistes, stations (mis en cache, haute definition en zoom).
     this.ensureTrailLayer();
-    if (this.trailLayer) ctx.drawImage(this.trailLayer, 0, 0);
+    if (this.trailLayer) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(this.trailLayer, 0, 0, MAP_SIZE, MAP_SIZE);
+    }
 
     // Noms des pistes visibles une fois zoome (niveau de detail).
     // Les libelles qui se chevauchent sont masques (priorite a la lisibilite).
