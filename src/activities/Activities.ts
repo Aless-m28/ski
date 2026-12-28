@@ -426,14 +426,17 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
     const yaw = downhillAt(hf, vttArea.x, vttArea.z).yaw;
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
+    // Depart juste au-dessus du centre de la zone (la pente y reste carrossable).
+    const vttSiteX = clampD(vttArea.x - fx * 12);
+    const vttSiteZ = clampD(vttArea.z - fz * 12);
     acts.push({
       id: 'vtt-descente',
       discipline: 'vtt',
       name: 'Descente VTT chronométrée',
       description: 'Descente VTT : passez les 5 portes du sentier le plus vite possible.',
       kind: 'gates',
-      site: { x: clampD(vttArea.x - fx * 40), z: clampD(vttArea.z - fz * 40), yaw },
-      gates: lineGround(hf, clampD(vttArea.x), clampD(vttArea.z), yaw, [[30, 0], [72, 8], [114, -8], [156, 6], [198, 0]], 11),
+      site: { x: vttSiteX, z: vttSiteZ, yaw },
+      gates: lineGround(hf, clampD(vttArea.x), clampD(vttArea.z), yaw, [[30, 0], [68, 6], [106, -6], [144, 5], [180, 0]], 11),
       target: 0,
       timeLimit: 100,
       credits: 180,
@@ -444,7 +447,7 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       name: 'Saut VTT — session freestyle',
       description: 'Marquez 80 points de tricks VTT (sauts, temps de vol, rotations) avant la fin du temps.',
       kind: 'tricks',
-      site: { x: clampD(vttArea.x - fx * 40), z: clampD(vttArea.z - fz * 40), yaw },
+      site: { x: vttSiteX, z: vttSiteZ, yaw },
       gates: [],
       target: 80,
       timeLimit: 100,
@@ -458,8 +461,8 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
     const yaw = d.slope > 0.05 ? d.yaw : head;
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
-    const sx = clampD(vttForet.x - fx * 50);
-    const sz = clampD(vttForet.z - fz * 50);
+    const sx = clampD(vttForet.x - fx * 15);
+    const sz = clampD(vttForet.z - fz * 15);
     acts.push({
       id: 'vtt-foret',
       discipline: 'vtt',
@@ -467,7 +470,7 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       description: '5 portes en sous-bois : slalomez entre les sapins.',
       kind: 'gates',
       site: { x: sx, z: sz, yaw },
-      gates: lineGround(hf, sx, sz, yaw, [[30, 0], [70, 9], [110, -9], [150, 8], [190, 0]], 10),
+      gates: lineGround(hf, sx, sz, yaw, [[30, 0], [65, 7], [100, -7], [135, 6], [170, 0]], 10),
       target: 0,
       timeLimit: 110,
       credits: 190,
