@@ -23,6 +23,13 @@ export interface ActivityHud {
   info: string;
 }
 
+export interface LiftHud {
+  name: string;
+  kind: string;
+  remaining: string;
+  arrival: string;
+}
+
 function el(id: string): HTMLElement {
   const e = document.getElementById(id);
   if (!e) throw new Error(`Element HUD manquant : #${id}`);
@@ -49,6 +56,16 @@ export class Hud {
   private readonly actProgress = el('act-progress');
   private readonly actInfo = el('act-info');
   private readonly toastEl = el('toast');
+  private readonly liftEl = el('hud-lift');
+  private readonly liftName = el('lift-name');
+  private readonly liftKind = el('lift-kind');
+  private readonly liftTime = el('lift-time');
+  private readonly liftArrival = el('lift-arrival');
+  private readonly destEl = el('hud-dest');
+  private readonly destName = el('dest-name');
+  private readonly destInfo = el('dest-info');
+  private lastLift = '';
+  private lastDest = '';
   private toastTimer = 0;
   private lastHint = '';
   private lastStateKey = '';
@@ -106,6 +123,42 @@ export class Hud {
     this.actInfo.textContent = a.info;
   }
 
+  /** Bandeau de remontee : nom, type, temps restant, gare d'arrivee. */
+  setLift(l: LiftHud | null): void {
+    if (!l) {
+      if (this.lastLift !== '') {
+        this.liftEl.classList.add('hidden');
+        this.lastLift = '';
+      }
+      return;
+    }
+    this.liftEl.classList.remove('hidden');
+    const key = `${l.name}|${l.kind}|${l.remaining}|${l.arrival}`;
+    if (key === this.lastLift) return;
+    this.lastLift = key;
+    this.liftName.textContent = l.name;
+    this.liftKind.textContent = l.kind;
+    this.liftTime.textContent = l.remaining;
+    this.liftArrival.textContent = l.arrival;
+  }
+
+  /** Bandeau d'arrivee apres une teleportation depuis la carte. */
+  setDest(name: string | null, info = ''): void {
+    if (!name) {
+      if (this.lastDest !== '') {
+        this.destEl.classList.add('hidden');
+        this.lastDest = '';
+      }
+      return;
+    }
+    this.destEl.classList.remove('hidden');
+    const key = `${name}|${info}`;
+    if (key === this.lastDest) return;
+    this.lastDest = key;
+    this.destName.textContent = name;
+    this.destInfo.textContent = info;
+  }
+
   update(s: RigState, extra: HudExtra): void {
     this.altitude.textContent = Math.round(s.pos.y).toLocaleString('fr-FR');
     this.massif.textContent = extra.massif;
@@ -115,7 +168,8 @@ export class Hud {
     this.snow.textContent = `Neige : ${snowProps.label}`;
     this.snow.style.borderColor = snowProps.color;
     const camLabel = CAMERA_MODES.find((c) => c.id === extra.camera)?.label ?? '';
-    this.cam.textContent = `Caméra : ${camLabel}`;
+    const camText = `Caméra : ${camLabel} (V)`;
+    if (this.cam.textContent !== camText) this.cam.textContent = camText;
 
     let stateText: string;
     if (s.mode === 'crashed') stateText = `Chute : ${s.crashReason || 'chute'}`;

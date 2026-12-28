@@ -5,11 +5,14 @@ import type { CameraMode } from '../core/Settings';
 import { clamp, damp, wrapAngle } from '../world/Random';
 
 const tmpPos = new THREE.Vector3();
-const tmpDir = new THREE.Vector3();
+const look = new THREE.Vector3();
 
 /**
- * Camera du skieur : 1re personne, 3e personne, rapprochee, dynamique et cinematique.
- * La souris orbite autour du skieur (ou tourne la tete en 1re personne), la molette zoome.
+ * Camera du joueur : 3e personne, 1re personne, rapprochee, dynamique,
+ * cinematique et drone (large). La touche V cycle entre les vues.
+ * La souris orbite autour du joueur (ou tourne la tete en 1re personne),
+ * la molette zoome. Le passage d'une vue a l'autre est lisse (glissement +
+ * fondu du champ de vision), sans tremblement.
  */
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
@@ -22,31 +25,40 @@ export class CameraRig {
   private fpYawOffset = 0;
   private fpPitch = 0.04;
   private orbit = 0.7;
+  private droneOrbit = 0.9;
   private readonly smoothPos = new THREE.Vector3();
   private readonly smoothTarget = new THREE.Vector3();
   private curFov = 62;
+  private curDist = 8.5;
+  private curPitch = 0.24;
   private init = false;
   private shake = 0;
+  /** Temps ecoule depuis le dernier changement de vue (pour l'animation de transition). */
+  private sinceSwitch = 10;
 
   constructor(
     aspect: number,
     private readonly terrain: TerrainLike,
   ) {
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.15, 45000);
+    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.12, 45000);
   }
 
   setMode(mode: CameraMode): void {
+    if (mode !== this.mode) this.sinceSwitch = 0;
     this.mode = mode;
     this.yawOffset = 0;
-    this.pitchOffset = mode === 'close' ? 0.2 : 0.24;
+    this.pitchOffset = mode === 'close' ? 0.2 : mode === 'drone' ? 0.36 : 0.24;
+    this.fpYawOffset = 0;
+    this.fpPitch = 0.02;
+  }
+
+  /** Reinitialise l'orientation de la camera (retour au depart, teleportation). */
+  reset(): void {
+    this.yawOffset = 0;
+    this.pitchOffset = this.mode === 'close' ? 0.2 : this.mode === 'drone' ? 0.36 : 0.24;
     this.fpYawOffset = 0;
     this.fpPitch = 0.02;
     this.init = false;
-  }
-
-  /** Reinitialise l'orientation de la camera (retour au depart). */
-  reset(): void {
-    this.setMode(this.mode);
   }
 
   addMouse(dx: number, dy: number): void {
@@ -65,23 +77,31 @@ export class CameraRig {
     this.zoom = clamp(this.zoom + wheel * 0.12, 0.55, 1.9);
   }
 
+  /** Vrai pendant les premieres fractions de seconde apres un changement de vue. */
+  get switching(): boolean {
+    return this.sinceSwitch < 0.6;
+  }
+
   update(s: RigState, dt: number, time: number): void {
     const cam = this.camera;
+    this.sinceSwitch += dt;
     const fx = Math.sin(s.yaw);
     const fz = Math.cos(s.yaw);
     this.shake = s.mode === 'crashed' ? Math.max(0, 0.3 - s.crashTimer * 0.5) : 0;
     let fovTarget: number;
+    let posRate = 9;
+    let tgtRate = 14;
+    let desired: THREE.Vector3;
+    let target: THREE.Vector3;
 
     if (this.mode === 'fp') {
-      tmpPos.set(s.pos.x + fx * 0.16, s.pos.y + 1.63, s.pos.z + fz * 0.16);
+      desired = new THREE.Vector3(s.pos.x + fx * 0.16, s.pos.y + 1.63, s.pos.z + fz * 0.16);
       const yawLook = s.yaw + this.fpYawOffset;
       const cp = Math.cos(this.fpPitch);
-      tmpDir.set(Math.sin(yawLook) * cp, Math.sin(this.fpPitch), Math.cos(yawLook) * cp);
-      cam.position.copy(tmpPos);
-      if (this.shake > 0) cam.position.y += Math.sin(time * 70) * this.shake * 0.1;
-      cam.lookAt(tmpPos.x + tmpDir.x, tmpPos.y + tmpDir.y, tmpPos.z + tmpDir.z);
+      target = new THREE.Vector3(desired.x + Math.sin(yawLook) * cp * 10, desired.y + Math.sin(this.fpPitch) * 10, desired.z + Math.cos(yawLook) * cp * 10);
+      posRate = 16;
+      tgtRate = 16;
       fovTarget = 72 + clamp(s.speed * 0.45, 0, 16);
-      this.init = false;
     } else {
       const sf = clamp(s.speed / 40, 0, 1);
       let dist: number;
@@ -92,58 +112,79 @@ export class CameraRig {
         pitch = clamp(this.pitchOffset, -0.1, 0.9);
         ang = s.yaw + Math.PI + this.yawOffset;
         fovTarget = 58 + sf * 8;
+        posRate = 11;
       } else if (this.mode === 'dynamic') {
         dist = 7.2 + sf * 5.5;
         pitch = clamp(this.pitchOffset + 0.04 + sf * 0.1, -0.05, 1.05);
         ang = s.yaw + Math.PI + this.yawOffset;
         fovTarget = 62 + sf * 20;
+        posRate = 8;
       } else if (this.mode === 'cinematic') {
         this.orbit += dt * 0.22;
         dist = 15 - sf * 3;
         pitch = 0.27 + Math.sin(time * 0.13) * 0.07;
         ang = s.yaw + Math.PI + this.orbit;
         fovTarget = 48 + sf * 6;
+        posRate = 4;
+      } else if (this.mode === 'drone') {
+        // Vue large aerienne : la camera prend du recul et de la hauteur, tourne lentement.
+        this.droneOrbit += dt * 0.07;
+        dist = 34 - sf * 4;
+        pitch = clamp(this.pitchOffset + 0.12, 0.12, 1.1);
+        ang = s.yaw + Math.PI + this.droneOrbit * 0.6 + this.yawOffset;
+        fovTarget = 52 + sf * 4;
+        posRate = 2.6;
+        tgtRate = 6;
       } else {
         dist = 8.5;
         pitch = clamp(this.pitchOffset, -0.12, 1.05);
         ang = s.yaw + Math.PI + this.yawOffset;
         fovTarget = 60 + sf * 10;
+        posRate = 9;
       }
       dist *= this.zoom;
-      const cp = Math.cos(pitch);
-      const sp = Math.sin(pitch);
+      // Lissage des parametres de vue : le passage d'une vue a l'autre glisse.
+      this.curDist = damp(this.curDist, dist, posRate * 0.9, dt);
+      this.curPitch = damp(this.curPitch, pitch, 7, dt);
+      const cp = Math.cos(this.curPitch);
+      const sp = Math.sin(this.curPitch);
       const tx = s.pos.x;
       const ty = s.pos.y + 1.35;
       const tz = s.pos.z;
-      const px = tx + Math.sin(ang) * cp * dist;
-      let py = ty + sp * dist;
-      const pz = tz + Math.cos(ang) * cp * dist;
+      const px = tx + Math.sin(ang) * cp * this.curDist;
+      let py = ty + sp * this.curDist;
+      const pz = tz + Math.cos(ang) * cp * this.curDist;
       const minY = this.terrain.heightAt(px, pz) + 0.7;
       if (py < minY) py = minY;
-      const lookX = tx + fx * 1.2;
-      const lookY = ty + (this.mode === 'cinematic' ? 0.2 : 0.1);
-      const lookZ = tz + fz * 1.2;
-
-      if (!this.init) {
-        this.smoothPos.set(px, py, pz);
-        this.smoothTarget.set(lookX, lookY, lookZ);
-        this.init = true;
-      }
-      this.smoothPos.x = damp(this.smoothPos.x, px, 9, dt);
-      this.smoothPos.y = damp(this.smoothPos.y, py, 6.5, dt);
-      this.smoothPos.z = damp(this.smoothPos.z, pz, 9, dt);
-      this.smoothTarget.x = damp(this.smoothTarget.x, lookX, 14, dt);
-      this.smoothTarget.y = damp(this.smoothTarget.y, lookY, 14, dt);
-      this.smoothTarget.z = damp(this.smoothTarget.z, lookZ, 14, dt);
-
-      cam.position.copy(this.smoothPos);
-      if (this.shake > 0) cam.position.y += Math.sin(time * 70) * this.shake * 0.14;
-      cam.lookAt(this.smoothTarget);
-      const gy = this.terrain.heightAt(cam.position.x, cam.position.z) + 0.4;
-      if (cam.position.y < gy) cam.position.y = gy;
+      desired = new THREE.Vector3(px, py, pz);
+      // Anticipation : la camera regarde legerement devant le joueur, plus loin en drone.
+      const ahead = this.mode === 'drone' ? 4 : 1.2;
+      target = new THREE.Vector3(tx + fx * ahead, ty + (this.mode === 'cinematic' || this.mode === 'drone' ? 0.2 : 0.1), tz + fz * ahead);
     }
 
-    this.curFov = damp(this.curFov, fovTarget, 4, dt);
+    if (!this.init) {
+      this.smoothPos.copy(desired);
+      this.smoothTarget.copy(target);
+      this.curDist = this.mode === 'close' ? 4.2 : this.mode === 'drone' ? 34 : this.mode === 'cinematic' ? 15 : 8.5;
+      this.init = true;
+    } else {
+      this.smoothPos.x = damp(this.smoothPos.x, desired.x, posRate, dt);
+      this.smoothPos.y = damp(this.smoothPos.y, desired.y, posRate * (this.mode === 'fp' ? 1 : 0.72), dt);
+      this.smoothPos.z = damp(this.smoothPos.z, desired.z, posRate, dt);
+      this.smoothTarget.x = damp(this.smoothTarget.x, target.x, tgtRate, dt);
+      this.smoothTarget.y = damp(this.smoothTarget.y, target.y, tgtRate, dt);
+      this.smoothTarget.z = damp(this.smoothTarget.z, target.z, tgtRate, dt);
+    }
+
+    tmpPos.copy(this.smoothPos);
+    look.copy(this.smoothTarget);
+    if (this.shake > 0) tmpPos.y += Math.sin(time * 70) * this.shake * 0.1;
+    cam.position.copy(tmpPos);
+    const gy = this.terrain.heightAt(cam.position.x, cam.position.z) + (this.mode === 'fp' ? 0.35 : 0.4);
+    if (cam.position.y < gy) cam.position.y = gy;
+    cam.lookAt(look);
+
+    this.curFov = damp(this.curFov, fovTarget, 6, dt);
     if (Math.abs(cam.fov - this.curFov) > 0.01) {
       cam.fov = this.curFov;
       cam.updateProjectionMatrix();

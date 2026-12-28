@@ -31,6 +31,17 @@
           <div class="act-info" id="act-info">—</div>
         </div>
 
+        <div class="hud-lift hidden" id="hud-lift">
+          <div class="lift-title"><span id="lift-name">—</span> <span class="lift-kind" id="lift-kind">—</span></div>
+          <div class="lift-row"><span class="lift-time" id="lift-time">0:00</span><span>restantes · arrivée : <b id="lift-arrival">—</b></span></div>
+        </div>
+
+        <div class="hud-dest hidden" id="hud-dest">
+          <div class="dest-label">Point d’arrivée</div>
+          <div class="dest-name" id="dest-name">—</div>
+          <div class="dest-info" id="dest-info">—</div>
+        </div>
+
         <div class="hud-disc" id="hud-disc"></div>
         <div class="hud-speed">
           <div class="hud-speed-value"><span id="hud-speed">0</span><small>km/h</small></div>
@@ -46,13 +57,17 @@
           <span><b>Maj</b> aéro</span>
           <span><b>Ctrl</b> frein</span>
           <span><b>R</b> relevé</span>
-          <span><b>C</b> vue</span>
+          <span><b>V</b> vue</span>
+          <span><b>E</b> remontée / refuge</span>
           <span><b>M</b> carte</span>
           <span><b>Tab</b> menu</span>
         </div>
       </div>
 
       <div id="toast" class="toast hidden"></div>
+
+      <!-- Fondu au noir (teleportation) -->
+      <div id="fade"></div>
 
       <!-- Ecran de chargement -->
       <div id="loading" class="overlay">
@@ -92,7 +107,7 @@
             <section>
               <h3>Caméra</h3>
               <div class="btn-grid" id="menu-cams"></div>
-              <p class="muted small">Touche <b>C</b> pour changer de vue, molette pour la distance.</p>
+              <p class="muted small">Touche <b>V</b> (ou <b>C</b>) pour changer de vue, molette pour la distance.</p>
             </section>
             <section>
               <h3>Qualité graphique</h3>
@@ -122,8 +137,8 @@
                 <tr><td>Espace</td><td>Saut</td></tr>
                 <tr><td>1 à 6</td><td>Changer de discipline (ski, snowboard, wingsuit, parapente, luge, snowmobile)</td></tr>
                 <tr><td>R</td><td>Se relever</td></tr>
-                <tr><td>C</td><td>Vue caméra</td></tr>
-                <tr><td>E</td><td>Interaction (refuges)</td></tr>
+                <tr><td>V (ou C)</td><td>Changer de vue : 3e personne, 1re personne, rapprochée, dynamique, cinématique, drone</td></tr>
+                <tr><td>E</td><td>Embarquer / descendre d’une remontée, ou définir un refuge comme point de reprise</td></tr>
                 <tr><td>M</td><td>Carte</td></tr>
                 <tr><td>Tab</td><td>Menu / pause</td></tr>
               </table>
