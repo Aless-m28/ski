@@ -19,6 +19,8 @@ export class CameraRig {
   mode: CameraMode = 'third';
   zoom = 1;
   sensitivity = 1;
+  /** Decalage lateral (m) de la camera en vues 3e personne (ex. pendant une remontee). */
+  lateral = 0;
 
   private yawOffset = 0;
   private pitchOffset = 0.24;
@@ -58,6 +60,7 @@ export class CameraRig {
     this.pitchOffset = this.mode === 'close' ? 0.2 : this.mode === 'drone' ? 0.36 : 0.24;
     this.fpYawOffset = 0;
     this.fpPitch = 0.02;
+    this.lateral = 0;
     this.init = false;
   }
 
@@ -157,6 +160,11 @@ export class CameraRig {
       const minY = this.terrain.heightAt(px, pz) + 0.7;
       if (py < minY) py = minY;
       desired = new THREE.Vector3(px, py, pz);
+      if (this.lateral !== 0) {
+        // Decale la camera sur le cote (droite du cap) pour ne pas traverser le cable.
+        desired.x += Math.cos(s.yaw) * this.lateral;
+        desired.z -= Math.sin(s.yaw) * this.lateral;
+      }
       // Anticipation : la camera regarde legerement devant le joueur, plus loin en drone.
       const ahead = this.mode === 'drone' ? 4 : 1.2;
       target = new THREE.Vector3(tx + fx * ahead, ty + (this.mode === 'cinematic' || this.mode === 'drone' ? 0.2 : 0.1), tz + fz * ahead);

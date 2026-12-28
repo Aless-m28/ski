@@ -85,6 +85,8 @@ export function stepLiftRide(ride: NonNullable<ReturnType<LiftSystem['ride']>>, 
     if (mouse.dx !== 0 || mouse.dy !== 0) g.rig.addMouse(mouse.dx, mouse.dy);
     const wheel = g.input.consumeWheel();
     if (wheel !== 0) g.rig.addZoom(wheel);
+    // Decale la camera 3e personne sur le cote : le cable et les sieges ne la traversent plus.
+    g.rig.lateral = 3.2;
     g.rig.update(rv, dt, time);
     // Pose du skieur sur la remontee : debout, bras le long du corps.
     g.player.setAnimInput({ steer: 0, forward: false, back: false, tuck: false, brake: false, jump: false });
@@ -112,6 +114,7 @@ export function stepLiftRide(ride: NonNullable<ReturnType<LiftSystem['ride']>>, 
       });
       g.updateDisciplineHud();
       g.updateActivityHud();
+      g.updateTrailHud();
     }
     if (g.destBannerT > 0) {
       g.destBannerT -= dt;

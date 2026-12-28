@@ -61,6 +61,17 @@ export function debugSnapshot(g: Game) : Record<string, unknown> {
         : null,
       nearLift: g.nearLift ? { lift: g.nearLift.lift.id, side: g.nearLift.side, dist: Math.round(g.nearLift.dist * 10) / 10 } : null,
       destinations: g.mapDests.length,
+      trails: g.trails.trails.length,
+      trailsByDifficulty: g.trails.trails.reduce((a, t) => { a[t.difficulty] = (a[t.difficulty] ?? 0) + 1; return a; }, {} as Record<string, number>),
+      currentTrail: g.currentTrail
+        ? { id: g.currentTrail.id, name: g.currentTrail.name, difficulty: g.currentTrail.difficulty, type: g.currentTrail.type, massif: g.currentTrail.massif }
+        : null,
+      trailAt: (() => { const v2 = ride ? g.rideView : g.dm.view(); const h = ride ? null : g.trails.trailAt(v2.pos.x, v2.pos.z, 1.5); return h ? { id: h.trail.id, name: h.trail.name, remaining: Math.round(g.trails.remainDrop(h)) } : null; })(),
+      resorts: g.resorts.map((r) => ({ id: r.id, name: r.name, x: Math.round(r.x), y: Math.round(r.y), z: Math.round(r.z), buildings: r.buildings.length })),
+      resortBuildings: g.buildingDefs.length,
+      trailRefuges: g.trailRefuges.length,
+      npcs: g.npcViews.count,
+      mapLayers: { ...g.map.layers },
       selectedDest: g.map.getSelectedId ? g.map.getSelectedId() : null,
       nearLaunch: {
         wingsuit: g.features.launchAt(v.pos.x, v.pos.z, 'wingsuit')?.name ?? null,
