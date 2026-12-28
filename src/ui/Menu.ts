@@ -1,4 +1,7 @@
-import { CAMERA_MODES, QUALITY_NAMES, QUALITY_PRESETS, type CameraMode, type QualityName, type Settings } from '../core/Settings';
+import { CAMERA_MODES, QUALITY_NAMES, QUALITY_PRESETS, type CameraMode, type QualityName, type Settings, type WeatherSettings } from '../core/Settings';
+import { formatHour, type WeatherId } from '../core/Weather';
+import type { AudioBus, AudioMix } from '../audio/AudioEngine';
+import type { PerfTestResult } from '../core/PerfMeter';
 import {
   ACTIONS,
   ACTION_GROUPS,
@@ -14,7 +17,6 @@ import { LOOK_CATEGORIES, LOOK_ITEMS, lookItem, lookUnlockLabel, type LookCatego
 import { UNLOCKS, type Totals } from '../progression/Progression';
 import type { ProfileInfo } from '../progression/SaveStore';
 import { DIFFICULTY_META, DIFFICULTY_ORDER, TRAIL_TYPE_LABEL, TRAIL_TYPES, type TrailDef, type TrailDifficulty, type TrailType } from '../world/Trails';
-
 export interface MenuCallbacks {
   onResume(): void;
   onCamera(mode: CameraMode): void;
@@ -59,23 +61,30 @@ export interface MenuCallbacks {
   onProfileDelete(id: string): void;
   onExport(): void;
   onImportText(text: string): void;
+  /** Meteo, heure et phare. */
+  onWeatherAuto(v: boolean): void;
+  onWeather(id: WeatherId): void;
+  onTimeDynamic(v: boolean): void;
+  onHour(h: number): void;
+  onHeadlamp(v: boolean): void;
+  /** Mixage audio (0..1) et coupure generale. */
+  onMix(bus: AudioBus, v: number): void;
+  onMute(v: boolean): void;
+  /** Test de performance de 10 secondes. */
+  onPerfTest(): void;
 }
-
 function el(id: string): HTMLElement {
   const e = document.getElementById(id);
   if (!e) throw new Error(`Element menu manquant : #${id}`);
   return e;
 }
-
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-
 type Capture =
   | { kind: 'key'; id: ActionId; slot: number }
   | { kind: 'pad'; id: ActionId; slot: number }
   | null;
-
 /** Menu pause (Tab) : reglages, commandes, manette, sauvegarde, equipement, activites, pistes, tenues, progression. */
 export class Menu {
   visible = false;
@@ -89,6 +98,15 @@ export class Menu {
   private readonly sensVal = el('menu-sens-val');
   private readonly invertY = el('menu-invert-y') as HTMLInputElement;
   private readonly minimapChk = el('menu-minimap') as HTMLInputElement;
+  private readonly weatherSel = el('menu-weather') as HTMLSelectElement;
+  private readonly timeDyn = el('menu-time-dynamic') as HTMLInputElement;
+  private readonly hourRange = el('menu-hour') as HTMLInputElement;
+  private readonly hourVal = el('menu-hour-val');
+  private readonly headlampChk = el('menu-headlamp') as HTMLInputElement;
+  private readonly muteChk = el('menu-audio-mute') as HTMLInputElement;
+  private readonly perfEl = el('menu-perf');
+  private readonly perfBtn = el('btn-perf-test') as HTMLButtonElement;
+  private readonly perfResult = el('menu-perf-result');
   private readonly checkpointBtn = el('btn-checkpoint') as HTMLButtonElement;
   private readonly actionsEl = el('menu-actions');
   private readonly layoutEl = el('menu-layout');
@@ -125,7 +143,6 @@ export class Menu {
   private keyListener: ((e: KeyboardEvent) => void) | null = null;
   private padTimer = 0;
   private guideId: string | null = null;
-
   constructor(private readonly cb: MenuCallbacks) {
     for (const c of CAMERA_MODES) {
       const b = document.createElement('button');
@@ -152,12 +169,35 @@ export class Menu {
     });
     this.invertY.addEventListener('change', () => cb.onInvertY(this.invertY.checked));
     this.minimapChk.addEventListener('change', () => cb.onMinimap(this.minimapChk.checked));
+    this.weatherSel.addEventListener('change', () => {
+      const v = this.weatherSel.value;
+      if (v === 'auto') cb.onWeatherAuto(true);
+      else {
+        cb.onWeatherAuto(false);
+        cb.onWeather(v as WeatherId);
+      }
+    });
+    this.timeDyn.addEventListener('change', () => cb.onTimeDynamic(this.timeDyn.checked));
+    this.hourRange.addEventListener('input', () => {
+      const h = Number(this.hourRange.value);
+      this.hourVal.textContent = formatHour(h);
+      cb.onHour(h);
+    });
+    this.headlampChk.addEventListener('change', () => cb.onHeadlamp(this.headlampChk.checked));
+    this.muteChk.addEventListener('change', () => cb.onMute(this.muteChk.checked));
+    for (const bus of ['ambience', 'effects', 'ui'] as AudioBus[]) {
+      const r = el(bus === 'ambience' ? 'menu-amb' : bus === 'effects' ? 'menu-fx' : 'menu-ui') as HTMLInputElement;
+      const v = el(bus === 'ambience' ? 'menu-amb-val' : bus === 'effects' ? 'menu-fx-val' : 'menu-ui-val');
+      r.addEventListener('input', () => {
+        v.textContent = r.value;
+        cb.onMix(bus, Number(r.value) / 100);
+      });
+    }
+    this.perfBtn.addEventListener('click', () => cb.onPerfTest());
     el('btn-resume').addEventListener('click', () => cb.onResume());
     this.checkpointBtn.addEventListener('click', () => cb.onCheckpoint());
     el('btn-restart').addEventListener('click', () => cb.onRestart());
     el('btn-map-menu').addEventListener('click', () => cb.onMap());
-
-    // Reglages : profil de clavier, remise a zero, actions.
     this.layoutEl.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button[data-layout]') as HTMLButtonElement | null;
       if (b?.dataset.layout) cb.onLayout(b.dataset.layout as KeyboardLayout);
@@ -171,8 +211,6 @@ export class Menu {
       if (b.classList.contains('clear')) cb.onActionClear(id, slot);
       else this.beginKeyCapture(id, slot);
     });
-
-    // Manette.
     (el('menu-pad-enabled') as HTMLInputElement).addEventListener('change', (e) => cb.onPadEnabled((e.target as HTMLInputElement).checked));
     const dz = el('menu-pad-dz') as HTMLInputElement;
     dz.addEventListener('input', () => {
@@ -195,8 +233,6 @@ export class Menu {
       if (b.classList.contains('clear')) cb.onPadClear(id, slot);
       else this.beginPadCapture(id, slot);
     });
-
-    // Sauvegarde : profils, creation, export, import.
     this.profilesEl.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
       if (!b) return;
@@ -218,15 +254,11 @@ export class Menu {
         .then((text) => cb.onImportText(text))
         .catch(() => cb.onImportText(''));
     });
-
-    // Onglets.
     const tabs = el('menu-tabs');
     tabs.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest('button[data-tab]') as HTMLButtonElement | null;
       if (btn && btn.dataset.tab) this.showTab(btn.dataset.tab);
     });
-
-    // Delegation : equipement et activites.
     this.equipGrid.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest('button[data-item]') as HTMLButtonElement | null;
       if (btn?.dataset.item) cb.onEquip(btn.dataset.item);
@@ -238,7 +270,6 @@ export class Menu {
       else if (btn.dataset.act) cb.onStartActivity(btn.dataset.act);
       else if (btn.dataset.actGuide) cb.onActGuide(btn.dataset.actGuide);
     });
-    // Onglet pistes : filtres (couleur, type) et actions (carte, guidage, teleportation).
     this.trailFilters.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
       if (!btn) return;
@@ -254,7 +285,6 @@ export class Menu {
       else if (btn.dataset.trailGuide) cb.onTrailGuide(btn.dataset.trailGuide);
       else if (btn.dataset.trailGo) cb.onTrailGo(btn.dataset.trailGo);
     });
-    // Onglet tenues : categories, objets (palette), discipline de l'apercu.
     this.lookCats.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest('button[data-lookcat]') as HTMLButtonElement | null;
       if (btn?.dataset.lookcat) {
@@ -275,18 +305,15 @@ export class Menu {
       }
     });
   }
-
   open(): void {
     this.root.classList.remove('hidden');
     this.visible = true;
   }
-
   close(): void {
     this.endCapture();
     this.root.classList.add('hidden');
     this.visible = false;
   }
-
   private showTab(name: string): void {
     for (const b of Array.from(el('menu-tabs').querySelectorAll('button[data-tab]'))) {
       b.classList.toggle('active', (b as HTMLElement).dataset.tab === name);
@@ -296,7 +323,6 @@ export class Menu {
       el(`tab-${p}`).classList.toggle('hidden', p !== name);
     }
   }
-
   setState(camera: CameraMode, quality: QualityName, sensitivity: number, checkpointName: string | null): void {
     for (const [id, b] of this.camButtons) b.classList.toggle('active', id === camera);
     for (const [id, b] of this.qualityButtons) b.classList.toggle('active', id === quality);
@@ -305,7 +331,6 @@ export class Menu {
     this.checkpointBtn.disabled = checkpointName === null;
     this.checkpointBtn.textContent = checkpointName ? `Reprendre au refuge (${checkpointName.replace('Refuge — ', '')})` : 'Aucun refuge visité';
   }
-
   /** Etat des reglages (clavier, souris, manette). */
   setSettings(settings: Settings): void {
     this.settingsRef = settings;
@@ -325,14 +350,38 @@ export class Menu {
     this.renderActions();
     this.renderPadKeys();
   }
-
+  /** Reglages meteo / heure (et meteo reellement en cours). */
+  setWeather(w: WeatherSettings, current: WeatherId, hour: number): void {
+    this.weatherSel.value = w.auto ? 'auto' : w.fixed;
+    this.timeDyn.checked = w.dynamicTime;
+    this.hourRange.value = String(Math.round(hour * 4) / 4);
+    this.hourVal.textContent = formatHour(hour);
+    this.headlampChk.checked = w.headlamp;
+    void current;
+  }
+  /** Reglages de mixage audio. */
+  setAudio(a: AudioMix): void {
+    this.muteChk.checked = a.muted;
+    (el('menu-amb') as HTMLInputElement).value = String(Math.round(a.ambience * 100));
+    (el('menu-fx') as HTMLInputElement).value = String(Math.round(a.effects * 100));
+    (el('menu-ui') as HTMLInputElement).value = String(Math.round(a.ui * 100));
+    el('menu-amb-val').textContent = String(Math.round(a.ambience * 100));
+    el('menu-fx-val').textContent = String(Math.round(a.effects * 100));
+    el('menu-ui-val').textContent = String(Math.round(a.ui * 100));
+  }
+  /** Cadence reelle (i/s) et etat / resultat du test de performance. */
+  setPerf(fps: number, running: boolean, remaining: number, result: PerfTestResult | null): void {
+    this.perfEl.textContent = running ? `${Math.round(fps)} i/s — test en cours (${Math.max(0, remaining).toFixed(1)} s restantes)` : `${Math.round(fps)} i/s (cadence réelle)`;
+    this.perfBtn.disabled = running;
+    this.perfBtn.textContent = running ? 'Test en cours…' : 'Tester 10 secondes';
+    if (result) {
+      this.perfResult.textContent = `Dernier test (${result.seconds.toFixed(1)} s) : moyenne ${result.avg.toFixed(1)} i/s · minimum ${result.min.toFixed(1)} i/s · preset ${result.preset} (${result.frames} images).`;
+    }
+  }
   /** Message discret sur l'etat de la manette (connectee / absente). */
   setPadStatus(text: string): void {
     this.padStatusEl.textContent = text;
   }
-
-  // ------------------------------------------------------- remappage clavier
-
   private renderActions(): void {
     const s = this.settingsRef;
     if (!s) return;
@@ -358,7 +407,6 @@ export class Menu {
     }
     this.actionsEl.innerHTML = html;
   }
-
   private beginKeyCapture(id: ActionId, slot: number): void {
     this.endCapture();
     this.capturing = { kind: 'key', id, slot };
@@ -372,9 +420,6 @@ export class Menu {
     };
     window.addEventListener('keydown', this.keyListener, true);
   }
-
-  // ------------------------------------------------------- remappage manette
-
   private renderPadKeys(): void {
     const s = this.settingsRef;
     if (!s) return;
@@ -396,7 +441,6 @@ export class Menu {
     }
     this.padEl.innerHTML = html;
   }
-
   private beginPadCapture(id: ActionId, slot: number): void {
     this.endCapture();
     this.capturing = { kind: 'pad', id, slot };
@@ -432,7 +476,6 @@ export class Menu {
     };
     this.padTimer = window.setTimeout(tick, 30);
   }
-
   private endCapture(): void {
     if (this.keyListener) window.removeEventListener('keydown', this.keyListener, true);
     this.keyListener = null;
@@ -446,15 +489,11 @@ export class Menu {
       this.renderPadKeys();
     }
   }
-
   /** Action en cours de capture (pour l'affichage), ou null. */
   get captureInfo(): string | null {
     if (!this.capturing) return null;
     return this.capturing.id;
   }
-
-  // ------------------------------------------------------- sauvegarde / profils
-
   setSave(profiles: ProfileInfo[], activeId: string): void {
     if (!this.profilesEl) return;
     const fmt = (t: number): string => {
@@ -476,15 +515,11 @@ export class Menu {
       })
       .join('');
   }
-
   /** Note sous la section sauvegarde (resultat d'export / import). */
   setSaveNote(text: string): void {
     const n = document.getElementById('menu-save-note');
     if (n) n.textContent = text;
   }
-
-  // ------------------------------------------------------------ equipement
-
   setEquipment(store: EquipmentStore): void {
     const credits = store.progress.data.credits;
     this.equipCredits.textContent = `Crédits : ${credits} — les objets s’achètent avec les crédits gagnés dans les activités.`;
@@ -520,9 +555,6 @@ export class Menu {
     }
     this.equipGrid.innerHTML = html;
   }
-
-  // ------------------------------------------------------------ activites
-
   setActivities(defs: ActivityDef[], progress: Progress, activeId: string | null, activeStatus: string | null): void {
     this.actCredits.textContent = `Crédits : ${progress.data.credits} — records enregistrés localement sur cet appareil.`;
     let html = '';
@@ -555,15 +587,11 @@ export class Menu {
     }
     this.actList.innerHTML = html;
   }
-
-  // ------------------------------------------------------------ tenues
-
   /** Onglet Tenues : apercu 3D, categories, palette d'objets et etat d'achat. */
   setLooks(progress: Progress): void {
     this.progressRef = progress;
     this.renderLooks();
   }
-
   private renderLooks(): void {
     const progress = this.progressRef;
     if (!progress) return;
@@ -595,9 +623,6 @@ export class Menu {
     this.lookNote.textContent =
       'Les tenues par niveau se débloquent en gagnant de l’expérience ; les autres s’achètent avec les crédits des activités. Le bonnet s’affiche quand aucun casque n’est choisi. L’équipement par discipline (skis, planche, voile…) reste visible et se choisit dans l’onglet Équipement.';
   }
-
-  // ------------------------------------------------------------ progression
-
   /** Onglet Progression : niveau, crédits, déblocages, collections, objectifs, records. */
   setProgress(progress: Progress, totals: Totals, activities: ActivityDef[], trails: TrailDef[]): void {
     const info = progress.levelInfo();
@@ -607,7 +632,6 @@ export class Menu {
         <span class="prog-xp">${lvl >= 60 ? 'Niveau maximum' : `${info.into} / ${info.need} XP`}</span>
         <span class="prog-credits">${progress.data.credits} crédits</span></div>
       <p class="muted small">XP gagnée dans les activités, les pistes découvertes, les remontées, les sommets et les objectifs. Les crédits servent à acheter équipements et tenues.</p>`;
-
     let uh = '';
     let lastLevel = 0;
     for (const u of UNLOCKS) {
@@ -619,7 +643,6 @@ export class Menu {
       uh += `<div class="prog-row${ok ? ' done' : ''}"><span class="prog-dot">${ok ? '✓' : u.level}</span><span class="prog-main"><b>${escapeHtml(u.name)}</b><small>${escapeHtml(u.desc)}</small></span><span class="prog-state">${ok ? 'Débloqué' : `Verrouillé — niveau ${u.level}`}</span></div>`;
     }
     this.progUnlocks.innerHTML = uh;
-
     const cols = progress.collections(totals);
     const globalPct = Math.round(cols.slice(0, 5).reduce((a, c) => a + c.pct, 0) / 5);
     this.progCollections.innerHTML =
@@ -629,7 +652,6 @@ export class Menu {
           (c) => `<div class="prog-col"><div class="prog-col-head"><span>${escapeHtml(c.name)}</span><span>${c.done} / ${c.total} · ${c.pct} %</span></div><div class="prog-bar"><div style="width:${c.pct}%"></div></div></div>`,
         )
         .join('');
-
     const objs = progress.objectives();
     const objRow = (o: { def: { name: string; target: number; rewardCredits: number; rewardXp: number; metric: string }; state: { progress: number; done: boolean } }) => {
       const pct = Math.min(100, Math.round((o.state.progress / o.def.target) * 100));
@@ -638,7 +660,6 @@ export class Menu {
     };
     this.progObjectives.innerHTML =
       `<div class="prog-tier">Objectifs du jour</div>${objs.daily.map(objRow).join('')}<div class="prog-tier">Défi de la semaine</div>${objs.weekly.map(objRow).join('')}`;
-
     const actNames = new Map(activities.map((a) => [a.id, a.name]));
     const recRows: string[] = [];
     for (const a of activities) {
@@ -656,21 +677,16 @@ export class Menu {
     void actNames;
     void lookItem;
   }
-
-  // ------------------------------------------------------------ pistes
-
   /** Liste des pistes du domaine, groupees par massif, avec filtres couleur / type. */
   setTrails(trails: TrailDef[]): void {
     this.trails = trails;
     this.renderTrailFilters();
     this.renderTrails();
   }
-
   /** Destination actuellement guidee (id de destination), ou null. */
   setGuide(destId: string | null): void {
     this.guideId = destId;
   }
-
   private renderTrailFilters(): void {
     let html = '<span class="tf-label">Couleur</span>';
     const diffs: Array<[TrailDifficulty | 'all', string]> = [
@@ -693,7 +709,6 @@ export class Menu {
     }
     this.trailFilters.innerHTML = html;
   }
-
   private renderTrails(): void {
     const list = this.trails.filter(
       (t) => (this.trailDiff === 'all' || t.difficulty === this.trailDiff) && (this.trailType === 'all' || t.type === this.trailType),
@@ -704,7 +719,6 @@ export class Menu {
       this.trailList.innerHTML = '<p class="muted">Aucune piste ne correspond à ces filtres.</p>';
       return;
     }
-    // Regroupement par massif, dans l'ordre d'apparition (tri par numero).
     const groups = new Map<string, TrailDef[]>();
     for (const t of list) {
       const arr = groups.get(t.massif) ?? [];
