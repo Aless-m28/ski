@@ -52,15 +52,15 @@ export interface AlpinismState {
 
 export const ALP = {
   g: 9.81,
-  walkSpeed: 2.3,
-  climbSpeed: 0.95,
+  walkSpeed: 2.6,
+  climbSpeed: 1.15,
   turnRate: 1.9,
-  climbTurnRate: 0.7,
+  climbTurnRate: 0.8,
   staminaMax: 100,
-  climbDrain: 4.6,
-  walkDrain: 2.2,
+  climbDrain: 1.8,
+  walkDrain: 1.5,
   restRegen: 5.5,
-  iceDrainMul: 1.45,
+  iceDrainMul: 1.25,
   slipMax: 1,
   /** Vitesse initiale de glissade apres une chute (m/s) : glisse quelques metres, pas des kilometres. */
   fallSlide: 12,
@@ -267,7 +267,7 @@ export class AlpinismPhysics implements Controller<AlpinismState> {
     let moving = false;
     if (s.climbing) {
       // Escalade : prise par prise. On avance dans la direction du regard, moins vite
-      // sur la glace, en consommant l'endurance.
+      // sur la glace, en consommant de l'endurance.
       const ice = s.snow === 'ice' || steep ? 1 : 0;
       const rate = ALP.climbTurnRate;
       s.yaw = wrapAngle(s.yaw - steerIn * rate * dt);
@@ -282,11 +282,11 @@ export class AlpinismPhysics implements Controller<AlpinismState> {
         moving = true;
         s.stamina = Math.max(0, s.stamina - ALP.climbDrain * (ice ? ALP.iceDrainMul : 1) / this.staminaMul * dt);
       } else {
-        // Repos sur les prises : l'endurance remonte lentement.
-        s.stamina = Math.min(ALP.staminaMax, s.stamina + ALP.restRegen * 0.45 * dt);
+        // Repos sur les prises : l'endurance remonte.
+        s.stamina = Math.min(ALP.staminaMax, s.stamina + ALP.restRegen * 0.8 * dt);
       }
       // Risque de prise manquee : monte quand l'endurance est basse.
-      const risk = s.stamina < 35 ? ((35 - s.stamina) / 35) * 0.34 * (s.snow === 'ice' ? 1.3 : 1) / this.techMul : 0;
+      const risk = s.stamina < 35 ? ((35 - s.stamina) / 35) * 0.12 * (s.snow === 'ice' ? 1.3 : 1) / this.techMul : 0;
       if (moving) s.slipT += risk * dt;
       if (s.slipT >= ALP.slipMax) {
         s.slipT = 0;

@@ -344,7 +344,7 @@ export class SkatingPhysics implements Controller<SkatingState> {
       const slide = input.brake || input.back;
       s.sliding = slide;
       // Pirouette sur place : a basse vitesse, le patineur tourne sur lui-meme.
-      const pirouette = Math.abs(steerIn) > 0.25 && speed < 3 && !slide;
+      const pirouette = Math.abs(steerIn) > 0.25 && speed < 1.4 && !slide;
       if (pirouette) {
         const dYaw = steerIn * SKATE.spinGroundRate * this.spinMul * dt;
         s.yaw = wrapAngle(s.yaw + dYaw);
