@@ -277,9 +277,10 @@ function buildLarch(far: boolean): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const bark: RGB = [0.23, 0.16, 0.11];
   parts.push(limb(new THREE.Vector3(0, -0.4, 0), UP, 9.8, 0.3, 0.07, 6, (x, y) => mix(bark, [0.33, 0.24, 0.16], 0.3 + 0.4 * ((Math.sin(y * 2.3 + x * 5) + 1) * 0.5))));
-  const goldA: RGB = [0.55, 0.36, 0.055];
-  const goldB: RGB = [0.76, 0.5, 0.07];
-  const orange: RGB = [0.72, 0.3, 0.045];
+  // Meleze d'automne : jaune paille pale et desature (pas d'ocre sature).
+  const goldA: RGB = [0.4, 0.34, 0.19];
+  const goldB: RGB = [0.53, 0.45, 0.25];
+  const orange: RGB = [0.48, 0.33, 0.17];
   const snow: RGB = [0.88, 0.92, 0.96];
   const tiers = far ? 4 : 7;
   const branches = far ? 4 : 6;
@@ -305,7 +306,7 @@ function buildLarch(far: boolean): THREE.BufferGeometry {
       tuft.translate(tip.x, tip.y + 0.12, tip.z);
       const c = mix(mix(goldA, goldB, rnd()), orange, rnd() * 0.5);
       parts.push(prep(tuft, c));
-      if (!far && rnd() < 0.16) {
+      if (!far && rnd() < 0.42) {
         const cap = new THREE.SphereGeometry(tuftR * 0.8, 5, 3);
         cap.scale(1, 0.4, 1);
         cap.translate(tip.x, tip.y + 0.42, tip.z);
@@ -313,10 +314,10 @@ function buildLarch(far: boolean): THREE.BufferGeometry {
       }
     }
   }
-  // Cime doree.
+  // Cime paille pale.
   const top = new THREE.ConeGeometry(0.3, 1.1, 5);
   top.translate(0, 9.6, 0);
-  parts.push(prep(top, goldB));
+  parts.push(prep(top, [0.47, 0.4, 0.22]));
   return merge(parts);
 }
 
