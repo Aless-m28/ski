@@ -3,6 +3,7 @@ import { Heightfield } from '../src/world/Heightfield';
 import { Biome, type SurfaceInfo } from '../src/world/Biome';
 import { WorldProps, PROP_CELL, type BuildingDef } from '../src/world/WorldProps';
 import { MASSIFS, WORLD } from '../src/world/WorldConfig';
+import { getRockGeometries, getTreeGeometries, ROCK_SHAPES, TREE_SPECIES } from '../src/render/Vegetation';
 
 const hf = new Heightfield();
 const biome = new Biome(hf);
@@ -254,5 +255,115 @@ describe('Props et collisions', () => {
     for (const t of trees) {
       expect(hf.coreAt(t.x, t.z, { h: 0, lake: false, massifIdx: -1, massifD: 1, ridge: 0, glacier: 0 }).lake).toBe(false);
     }
+  });
+});
+
+describe('Vegetation et rochers (lot 3)', () => {
+  const props = new WorldProps(hf, biome);
+
+  it('plusieurs essences d arbres coexistent autour du depart', () => {
+    const sp = hf.findSpawn();
+    const species = new Set<number>();
+    const variants = new Set<number>();
+    let total = 0;
+    for (let cx = Math.floor((sp.x - 2500) / PROP_CELL); cx <= Math.floor((sp.x + 2500) / PROP_CELL); cx++) {
+      for (let cz = Math.floor((sp.z - 2500) / PROP_CELL); cz <= Math.floor((sp.z + 2500) / PROP_CELL); cz++) {
+        for (const t of props.treesInCell(cx, cz)) {
+          species.add(t.species);
+          variants.add(t.variant);
+          total++;
+          expect(t.species).toBeGreaterThanOrEqual(0);
+          expect(t.species).toBeLessThan(TREE_SPECIES.length);
+        }
+      }
+    }
+    expect(total).toBeGreaterThan(60);
+    // au moins 3 essences differentes (epicea/sapin, meleze, pin ou arbre nu)
+    expect(species.size).toBeGreaterThanOrEqual(3);
+    expect(variants.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it('des arbres sans feuilles existent pres des refuges', () => {
+    const sites = hf.findBuildingSites(4);
+    const defs: BuildingDef[] = sites.map((s) => ({
+      name: s.name,
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      rot: s.rot,
+      w: 7,
+      d: 9,
+      h: 5,
+      r: 6,
+      base: s.y - 3,
+      top: s.y + 6,
+    }));
+    props.setBuildings(defs);
+    let bare = 0;
+    for (const b of defs) {
+      for (let cx = Math.floor((b.x - 110) / PROP_CELL); cx <= Math.floor((b.x + 110) / PROP_CELL); cx++) {
+        for (let cz = Math.floor((b.z - 110) / PROP_CELL); cz <= Math.floor((b.z + 110) / PROP_CELL); cz++) {
+          for (const t of props.treesInCell(cx, cz)) {
+            if (Math.hypot(t.x - b.x, t.z - b.z) < 120 && t.species === 4) bare++;
+          }
+        }
+      }
+    }
+    expect(bare).toBeGreaterThan(0);
+  });
+
+  it('rochers : plusieurs formes sculptees et donnees deterministes', () => {
+    const sp = hf.findSpawn();
+    const shapes = new Set<number>();
+    let rocks = 0;
+    for (let cx = Math.floor((sp.x - 2500) / PROP_CELL); cx <= Math.floor((sp.x + 2500) / PROP_CELL); cx++) {
+      for (let cz = Math.floor((sp.z - 2500) / PROP_CELL); cz <= Math.floor((sp.z + 2500) / PROP_CELL); cz++) {
+        for (const r of props.rocksInCell(cx, cz)) {
+          shapes.add(r.shape);
+          rocks++;
+          expect(r.shape).toBeGreaterThanOrEqual(0);
+          expect(r.shape).toBeLessThan(ROCK_SHAPES);
+        }
+      }
+    }
+    expect(rocks).toBeGreaterThan(5);
+    expect(shapes.size).toBeGreaterThanOrEqual(2);
+    const a = props.rocksInCell(0, 0);
+    const b = props.rocksInCell(0, 0);
+    expect(a).toBe(b);
+  });
+
+  it('geometries : 5 essences avec LOD proche plus detaille que le loin, 4 rochers', () => {
+    const trees = getTreeGeometries();
+    expect(trees.length).toBe(TREE_SPECIES.length);
+    for (const lod of trees) {
+      for (const g of [lod.near, lod.far]) {
+        const pos = g.attributes.position;
+        const col = g.attributes.color;
+        expect(pos).toBeTruthy();
+        expect(col).toBeTruthy();
+        expect(pos.count).toBeGreaterThan(0);
+        g.computeBoundingBox();
+        const bb = g.boundingBox!;
+        // arbre pose sur le sol, hauteur plausible (5 a 18 m)
+        expect(bb.max.y - bb.min.y).toBeGreaterThan(5);
+        expect(bb.max.y - bb.min.y).toBeLessThan(18);
+        expect(bb.min.y).toBeGreaterThan(-1);
+      }
+      const nearTris = lod.near.attributes.position.count / 3;
+      const farTris = lod.far.attributes.position.count / 3;
+      expect(nearTris).toBeGreaterThanOrEqual(farTris);
+      expect(nearTris).toBeGreaterThan(150);
+      expect(farTris).toBeLessThan(nearTris + 1);
+    }
+    const rocks = getRockGeometries();
+    expect(rocks.length).toBe(ROCK_SHAPES);
+    for (const lod of rocks) {
+      lod.near.computeVertexNormals();
+      expect(lod.near.attributes.color).toBeTruthy();
+      expect(lod.near.attributes.position.count / 3).toBeGreaterThanOrEqual(lod.far.attributes.position.count / 3);
+    }
+    // cache : memes objets
+    expect(getTreeGeometries()).toBe(trees);
   });
 });
