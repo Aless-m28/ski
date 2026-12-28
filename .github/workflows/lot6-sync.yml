@@ -18,7 +18,7 @@ jobs:
       - name: Apply archive and push
         run: |
           set -euo pipefail
-          curl -fsSL --retry 5 --retry-delay 3 -o /tmp/lot6.tar.gz "https://tmpfiles.org/dl/wmA9EfdaAclg/lot6.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 3 -o /tmp/lot6.tar.gz "https://envs.sh/Nx2V4wd1.gz"
           mkdir -p /tmp/lot6
           tar -xzf /tmp/lot6.tar.gz -C /tmp/lot6
           rsync -a --delete --exclude '.git' --exclude '.github/workflows/lot6-sync.yml' /tmp/lot6/ ./
