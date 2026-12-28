@@ -688,12 +688,6 @@ const diffs: Array<[TrailDifficulty | 'all', string]> = [
 ['red', 'Rouge'],
 ['black', 'Noir'],
 ['yellow', 'Jaune'],
-['all', 'Toutes'],
-['green', 'Vert'],
-['blue', 'Bleu'],
-['red', 'Rouge'],
-['black', 'Noir'],
-['yellow', 'Jaune'],
 ];
 for (const [id, label] of diffs) {
 const dot = id === 'all' ? '' : `<i style="background:${DIFFICULTY_META[id].color}"></i>`;
@@ -741,7 +735,7 @@ html += `<div class="trail-row" data-diff="${t.difficulty}">
 <div class="trail-actions">
 <button type="button" data-trail-map="${escapeHtml(t.id)}" title="Afficher et surligner cette piste sur la carte">Carte</button>
 <button type="button" class="guide${guided ? ' active' : ''}" data-trail-guide="${escapeHtml(t.id)}" title="GPS vers le départ de cette piste">${guided ? 'Guidé ✓' : 'Guider'}</button>
-<button type="button" class="primary primary" data-trail-go="${escapeHtml(t.id)}" title="Se téléporter au départ de cette piste">Aller</button>
+<button type="button" class="primary" data-trail-go="${escapeHtml(t.id)}" title="Se téléporter au départ de cette piste">Aller</button>
 </div>
 </div>`;
 }
