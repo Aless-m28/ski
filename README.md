@@ -6,8 +6,9 @@ procédurale et déterministe : aucun serveur, aucun compte, aucune donnée envo
 
 - **Site en ligne** : https://aless-m28.github.io/ski/
 - **Dépôt** : https://github.com/Aless-m28/ski
-- **Version actuelle** : Lot 1 — phases 1 à 3 du cahier des charges (architecture, moteur 3D et
-  terrain, première montagne jouable + physique du ski).
+- **Version actuelle** : Lot 2 — multi-sports et équipements interchangeables (ski alpin, snowboard,
+  wingsuit, parapente, luge, snowmobile), par-dessus le lot 1 (phases 1 à 3 : architecture, moteur
+  3D et terrain, première montagne jouable + physique du ski).
 
 ---
 
@@ -79,7 +80,8 @@ procédurale et déterministe : aucun serveur, aucun compte, aucune donnée envo
 | C | Changer de vue caméra |
 | E | Interaction : définir le refuge proche comme point de reprise |
 | M | Carte topographique du domaine |
-| Tab | Menu / pause |
+| 1 à 6 | Changer de discipline : ski, snowboard, wingsuit, parapente, luge, snowmobile (personnalisable) |
+| Tab | Menu / pause (Réglages, Équipement, Activités) |
 | Souris | Orbiter autour du skieur (ou tourner la tête en 1re personne) |
 | Molette | Distance de caméra (sauf 1re personne et cinématique) |
 
@@ -94,13 +96,91 @@ départ ou d'ouvrir la carte. Les réglages sont stockés dans `localStorage`.
 
 ---
 
+## 1 bis. Lot 2 — multi-sports et équipements interchangeables
+
+### Disciplines
+- **6 disciplines**, changement par touches **1 à 6** (personnalisables dans Réglages ; codes
+  physiques : fonctionnent en AZERTY comme en QWERTY) :
+  `1` ski alpin, `2` snowboard, `3` wingsuit, `4` parapente, `5` luge, `6` snowmobile.
+- Chaque discipline a son **propre contrôleur physique** dans `src/disciplines/` (aucun ne réutilise
+  celui du ski) : `SkiPhysics` (adapté), `SnowboardPhysics`, `WingsuitPhysics`, `ParagliderPhysics`,
+  `SledPhysics`, `SnowmobilePhysics`.
+- **Changement animé** (0,95 s, échange à mi-parcours) : le joueur retire ses skis avant de sortir le
+  snowboard, enfile la wingsuit, la voile se déploie progressivement (déploiement 0 → 1), etc.
+  Le modèle 3D et l'équipement affiché changent en même temps que la physique.
+- **Règles de compatibilité** (raison affichée discrètement en bas de l'écran si refus) :
+  - wingsuit : seulement sur une zone de décollage balisée (passerelle de la falaise) ;
+  - parapente : décollage au sol depuis un décollage balisé, ou **ouverture en plein vol** si
+    l'altitude au sol est d'au moins 35 m ;
+  - disciplines terrestres : seulement au sol (ou après atterrissage) ; refus « Impossible en vol »
+    en plein vol, refus si le joueur est tombé (« Relevez-vous d'abord »), refus au-dessus de
+    45 km/h.
+  - l'interface montre pour chaque discipline un ✓ / ✕ (disponible ou non maintenant) et la touche.
+
+### Équipement et progression
+- **18 objets** répartis en 6 disciplines (skis, snowboards, combinaisons de vol, parapentes,
+  luges, snowmobiles), 3 raretés (commun, rare, légendaire) et 3 statistiques propres par famille
+  (skis : vitesse / carving / stabilité ; snowboards : maniabilité / freestyle / stabilité ;
+  wingsuits : portance / vitesse / maniabilité ; parapentes : finesse / stabilité / vitesse).
+- Les statistiques sont **réellement appliquées** à la physique (multiplicateurs 0,85 à 1,15 :
+  traînée, accroche, seuil de chute, etc.), et l'objet équipé change la couleur du personnage.
+- Crédits gagnés dans les activités, records et déblocages stockés dans `localStorage`
+  (`alpine.progress.v1`, `alpine.equip.v1`). Onglet **Équipement** du menu : équiper, acheter,
+  débloquer (les légendaires se débloquent en battant le record d'une activité).
+
+### Monde adapté
+- **Falaises et tremplins** : passerelle de décollage wingsuit (« Falaise du Belvédère ») posée sur
+  une falaise de la Dent de Valmont, avec un couloir de vol descendant ; snowpark (2 kicks, 2 rails,
+  halfpipe) près du départ ; pistes de luge et circuit de snowmobile balisés par des portes ;
+  zones de freeride (bois et couloir).
+- **Zones de décollage / atterrissage balisées** : décollage parapente au départ, atterrissage
+  « Pré de Valmont » sous la falaise, « Clairière du Valmont », et le **Pic de l'Aigle** (sommet
+  escarpé des Aiguilles Rouges, 2 912 m, accessible uniquement en vol).
+- **Courants aériens** : un thermal ascendant (+5,5 m/s) et une subsidence (−3 m/s) au Valmont,
+  visibles en colonnes ; ils agissent sur le parapente.
+
+### Activités (20)
+Chaque activité a un objectif, une récompense en crédits, un record local et parfois un équipement
+à débloquer : ski (course, slalom, vitesse, freeride), snowboard (snowpark, rails, tricks,
+halfpipe, freeride), wingsuit (course aérienne à anneaux, anneaux, parcours entre falaises, défi
+de proximité, vol de précision), parapente (vol longue distance, course aérienne, défi d'altitude,
+atterrissage de précision), luge (descente) et snowmobile (circuit). Onglet **Activités** du menu
+pour lancer ou arrêter une activité ; la bannière en haut affiche l'objectif, le temps, le record
+et la récompense.
+
+### Architecture (ajouts)
+```
+src/disciplines/   types communs, DisciplineManager (transition + règles), un contrôleur par discipline
+src/equipment/     Equipment.ts : catalogue, raretés, statistiques, progression, boutique
+src/activities/    Activities.ts : définitions des 20 activités + ActivityRunner
+src/world/         WorldFeatures.ts (sites, zones, courants, parcours), RampField.ts (modules),
+                   FeatureTerrain.ts (relief + modules pour la physique)
+src/render/        models.ts, PlayerView.ts (modèles et transitions), WorldFeatureViews.ts (balises,
+                   anneaux, modules, colonnes d'air)
+```
+Ajouter une discipline = un contrôleur dans `src/disciplines/`, ses paramètres/équipements dans
+`Equipment.ts`, ses activités dans `Activities.ts` et son modèle dans `models.ts` ; le moteur de
+déplacement (`DisciplineManager`, `Game`) n'est pas à réécrire.
+
+### Limites connues du lot 2
+- Luge et snowmobile n'ont pas de saut ni de figures dédiées.
+- Les modèles 3D restent stylisés (low-poly) et les animations de transition sont des
+  interpolations simples (pas de squelette articulé).
+- Les activités « tricks » comptent les figures du snowboard (rotations/grabs), sans jugement
+  esthétique.
+- Le rendu logiciel du navigateur de test ralentit la simulation ; les temps des records en
+  dépendent.
+- VTT, speed riding, patinage, escalade, alpinisme et tyroliennes ne sont pas encore codés.
+
+---
+
 ## 2. Commandes de développement
 
 ```bash
-npm install        # installe les dépendances
+npm install        # installe les dépendances (lockfile fourni : npm ci)
 npm run dev        # serveur de developpement Vite sur http://localhost:5173/ski/
 npm run typecheck  # verification TypeScript stricte
-npm test           # tests unitaires Vitest (physique + monde)
+npm test           # tests unitaires Vitest (physique, monde, disciplines, intégration)
 npm run build      # typecheck + build de production dans dist/
 npm run preview    # sert dist/ localement
 ```
@@ -142,9 +222,14 @@ src/
     Hud.ts                     Vitesse, altitude, pente, neige, etat, messages
     Menu.ts                    Menu pause (Tab)
     MapView.ts                 Carte topographique (M) : relief ombre, massifs, position
+  disciplines/               Contrôleurs physiques : snowboard, wingsuit, parapente, luge, snowmobile
+  equipment/                 Équipement, raretés, stats, progression, boutique
+  activities/                Activités et suivi d'objectifs
 tests/
   physics.test.ts              Tests de la physique du ski (pente, neige, virages, sauts, chutes...)
   world.test.ts                Tests du relief, des biomes, des props et des collisions
+  disciplines.test.ts          Un test par contrôleur (snowboard, wingsuit, parapente, luge, snowmobile)
+  integration.test.ts          Monde adapté, règles de compatibilité, activités, équipement
 ```
 
 Flux d'une image : `Input` → `SkiPhysics.step` (pas fixe, accumulateur) → `SkierView` /
@@ -155,7 +240,7 @@ rendu Three.js.
 
 `.github/workflows/deploy.yml` se déclenche à chaque push sur `main` (ou manuellement) :
 
-1. `npm install --no-audit --no-fund`, `npm run typecheck`, `npm test`, `npx vite build` ;
+1. `npm ci`, `npm run typecheck`, `npm test`, `npx vite build` ;
 2. `actions/configure-pages` (active Pages si besoin, source « GitHub Actions ») ;
 3. `actions/upload-pages-artifact` avec `dist/` ;
 4. `actions/deploy-pages` publie sur https://aless-m28.github.io/ski/.
@@ -163,6 +248,18 @@ rendu Three.js.
 Aucune variable d'environnement ni clé n'est nécessaire.
 
 ## 5. Fait / reste à faire
+
+### Fait (lot 2 — multi-sports)
+- [x] 6 disciplines avec contrôleurs physiques indépendants, changement animé par touches 1–6
+      personnalisables, refus avec raison affichée.
+- [x] 18 équipements (3 raretés), statistiques appliquées à la physique, apparence modifiée,
+      crédits, records, déblocages persistants.
+- [x] Monde adapté : falaise + passerelle wingsuit, snowpark, rails, halfpipe, pistes de luge et
+      circuit de snowmobile, zones de freeride, décollages/atterrissages balisés, courants aériens,
+      sommet accessible seulement en vol.
+- [x] 20 activités jouables avec objectif, récompense et record ; interface discrète (discipline,
+      équipement, disponibilité de chaque changement).
+- [x] 86 tests unitaires verts (dont un par contrôleur de physique), typecheck et build OK.
 
 ### Fait (lot 1 — phases 1 à 3)
 - [x] Dépôt public `ski`, projet Vite + TypeScript strict, workflow de déploiement Pages.
@@ -179,7 +276,10 @@ Aucune variable d'environnement ni clé n'est nécessaire.
 - **Phase 4 — Pistes** : balisage, parcours, damage, niveaux de difficulté, itinéraires hors-piste.
 - **Phase 5 — Stations et remontées** : villages, télésièges, télécabines, forfaits, économie locale.
 - **Phase 6 — Personnage et équipement** : apparence, vêtements, skis/snowboards, matériel évolutif.
+  (Première version livrée au lot 2 : 18 objets à statistiques réelles.)
 - **Phase 7 — Progression et 20 activités** : défis, missions, réputation, déblocages (300+ heures).
+  (20 activités livrées au lot 2.)
+- **Disciplines suivantes** : VTT, speed riding, patinage, escalade, alpinisme, tyroliennes.
 - **Phase 8 — Carte/GPS/sauvegarde, graphismes, météo, jour/nuit, son, optimisation** :
   sauvegarde IndexedDB, GPS et waypoints, neige qui tombe, cycle jour/nuit, ombres/audio,
   réglages de performance (workers pour la génération de tuiles, occlusion, compression).
