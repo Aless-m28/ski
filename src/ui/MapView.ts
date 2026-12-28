@@ -1,13 +1,16 @@
 import type { Heightfield } from '../world/Heightfield';
-import { MASSIFS, WORLD } from '../world/WorldConfig';
-import { clamp, smoothstep } from '../world/Random';
-import type { DestKind, MapDest } from './Destinations';
-
-const MAP_SIZE = 720;
-const GRID = 200;
+import { WORLD } from '../world/WorldConfig';
+import { clamp } from '../world/Random';
+import type { DestKind, LiftLike, MapDest } from './Destinations';
+import { buildMapBase, MAP_SIZE } from './MapBase';
+import { drawTrailHi, ensureTrailLayer } from './MapLayers';
+import { DIFFICULTY_META, DIFFICULTY_ORDER, TRAIL_TYPE_LABEL, TRAIL_TYPES, type TrailDef, type TrailDifficulty, type TrailType } from '../world/Trails';
+import type { ResortDef } from '../world/Resorts';
 
 const KIND_COLOR: Record<DestKind, string> = {
   depart: '#ff8a2a',
+  // station : couleur de la pastille (icone maison dessinee a part)
+
   sommet: '#ffd23f',
   station: '#d29a6a',
   refuge: '#d29a6a',
@@ -17,47 +20,11 @@ const KIND_COLOR: Record<DestKind, string> = {
   piste: '#57d68a',
 };
 
-const PANEL_CSS = `
-.mp-panel{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0;font-size:12.5px;}
-.mp-panel .mp-title{font-size:11.5px;text-transform:uppercase;letter-spacing:1.3px;color:var(--ink-dim);font-weight:700;display:flex;justify-content:space-between;align-items:baseline;gap:8px;}
-.mp-panel .mp-title span{font-weight:600;letter-spacing:.2px;text-transform:none;font-size:11.5px;}
-.mp-panel .mp-search{width:100%;font:inherit;font-size:13px;color:var(--ink);background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:10px;padding:7px 10px;outline:none;user-select:text;-webkit-user-select:text;margin:0;}
-.mp-panel .mp-search:focus{border-color:var(--accent);}
-.mp-panel .mp-search::placeholder{color:var(--ink-dim);}
-.mp-panel .mp-list{flex:1 1 auto;overflow-y:auto;min-height:110px;max-height:50vh;display:flex;flex-direction:column;gap:3px;padding-right:4px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent;}
-.mp-panel .mp-group{font-size:10.5px;text-transform:uppercase;letter-spacing:1.2px;color:var(--ink-dim);margin:8px 2px 2px;font-weight:700;}
-.mp-panel .mp-group:first-child{margin-top:0;}
-.mp-panel .mp-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:rgba(255,255,255,.045);border:1px solid transparent;border-radius:8px;padding:4px 8px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;color:var(--ink);margin:0;text-shadow:none;}
-.mp-panel .mp-item:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.18);}
-.mp-panel .mp-item.sel{background:rgba(255,138,42,.2);border-color:var(--accent);color:#ffe3c8;}
-.mp-panel .mp-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;box-shadow:0 0 0 1.5px rgba(0,0,0,.5);}
-.mp-panel .mp-main{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.2;}
-.mp-panel .mp-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.mp-panel .mp-hint{font-size:11px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500;}
-.mp-panel .mp-empty{color:var(--ink-dim);font-size:12.5px;padding:10px 4px;}
-.mp-panel .mp-sel{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px;}
-.mp-panel .mp-sel-name{font-size:14px;font-weight:700;min-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.mp-panel .mp-sel-hint{font-size:11.5px;color:var(--ink-dim);min-height:15px;line-height:1.3;}
-.mp-panel .mp-go{padding:9px 14px;margin:0;}
-.mp-tip{position:fixed;z-index:60;pointer-events:none;background:rgba(8,16,32,.94);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;color:var(--ink);box-shadow:0 8px 24px rgba(0,0,0,.45);display:none;max-width:270px;text-shadow:none;text-align:left;}
-.mp-tip b{display:block;font-size:12.5px;font-weight:700;}
-.mp-tip span{color:var(--ink-dim);font-size:11px;}
-.mp-legend{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10.5px;color:var(--ink-dim);}
-.mp-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:middle;box-shadow:0 0 0 1px rgba(0,0,0,.5);}
-`;
 
 function el(id: string): HTMLElement {
   const e = document.getElementById(id);
   if (!e) throw new Error(`Element carte manquant : #${id}`);
   return e;
-}
-
-function injectStyle(): void {
-  if (document.getElementById('map-dest-style')) return;
-  const s = document.createElement('style');
-  s.id = 'map-dest-style';
-  s.textContent = PANEL_CSS;
-  document.head.appendChild(s);
 }
 
 function norm(s: string): string {
@@ -92,6 +59,19 @@ export class MapView {
   private hoverId: string | null = null;
   private selectedId: string | null = null;
   private filter = '';
+  trails: TrailDef[] = [];
+  lifts: LiftLike[] = [];
+  resorts: ResortDef[] = [];
+  private readonly trailByDest = new Map<string, TrailDef>();
+  private readonly destById = new Map<string, MapDest>();
+  /** Calques de la carte (case a cocher dans le panneau). */
+  layers = { trails: true, lifts: true, stations: true };
+  filterDiff: TrailDifficulty | 'all' = 'all';
+  filterType: TrailType | 'all' = 'all';
+  trailLayer: HTMLCanvasElement | null = null;
+  trailLayerKey = '';
+  private layersEl!: HTMLDivElement;
+  private filtersEl!: HTMLDivElement;
 
   // Elements du panneau (crees dynamiquement pour ne pas dependre du HTML).
   private countEl!: HTMLSpanElement;
@@ -115,7 +95,6 @@ export class MapView {
     this.ctx = ctx;
     this.onTeleport = onTeleport;
     el('btn-map-close').addEventListener('click', () => this.onClose());
-    injectStyle();
     this.buildLayout();
     this.bindCanvas();
     document.addEventListener('keydown', (e) => {
@@ -137,6 +116,8 @@ export class MapView {
   /** Liste des destinations teleportables (definie par Game via buildDestinations). */
   setDestinations(dests: MapDest[]): void {
     this.dests = dests.slice();
+    this.destById.clear();
+    for (const d of this.dests) this.destById.set(d.id, d);
     if (this.selectedId && !this.dests.some((d) => d.id === this.selectedId)) this.selectedId = null;
     if (this.hoverId && !this.dests.some((d) => d.id === this.hoverId)) this.hoverId = null;
     this.renderList();
@@ -146,6 +127,33 @@ export class MapView {
 
   getDestinations(): MapDest[] {
     return this.dests;
+  }
+
+  /** Reseau de pistes : trace colore par difficulte sur la carte + clic pour y aller. */
+  setTrails(trails: TrailDef[]): void {
+    this.trails = trails;
+    this.trailByDest.clear();
+    for (const t of trails) this.trailByDest.set(`piste-${t.id}`, t);
+    this.invalidateTrails();
+    if (this.visible) this.draw();
+  }
+
+  /** Remontees : tracees en traits discontinus cyan (calque « Remontees »). */
+  setLifts(lifts: LiftLike[]): void {
+    this.lifts = lifts;
+    this.invalidateTrails();
+    if (this.visible) this.draw();
+  }
+
+  /** Stations et villages : icones maison + nom (calque « Stations »). */
+  setResorts(resorts: ResortDef[]): void {
+    this.resorts = resorts;
+    if (this.visible) this.draw();
+  }
+
+  private invalidateTrails(): void {
+    this.trailLayer = null;
+    this.trailLayerKey = '';
   }
 
   getSelectedId(): string | null {
@@ -167,11 +175,13 @@ export class MapView {
   }
 
   open(): void {
-    if (!this.base) this.buildBase();
+    if (!this.base) this.base = buildMapBase(this.hf);
     this.root.classList.remove('hidden');
     this.visible = true;
     this.renderList();
     this.updateSelectionPanel();
+    this.renderLayers();
+    this.renderFilters();
     this.draw();
   }
 
@@ -232,21 +242,25 @@ export class MapView {
     panel.style.cssText = 'flex:0 0 330px;max-height:calc(95vh - 34px);';
     panel.innerHTML =
       '<div class="mp-title">Destinations <span id="mp-count"></span></div>' +
-      '<input id="mp-search" class="mp-search" type="search" autocomplete="off" spellcheck="false" placeholder="Rechercher : sommet, gare, snowpark…" aria-label="Rechercher une destination">' +
+      '<input id="mp-search" class="mp-search" type="search" autocomplete="off" spellcheck="false" placeholder="Rechercher : piste, sommet, gare, station…" aria-label="Rechercher une destination">' +
+      '<div id="mp-layers" class="mp-layers" aria-label="Calques de la carte"></div>' +
+      '<div id="mp-filters" class="mp-filters" aria-label="Filtres des pistes"></div>' +
       '<div id="mp-list" class="mp-list" role="listbox" aria-label="Destinations"></div>' +
       '<div class="mp-sel">' +
       '<div id="mp-sel-name" class="mp-sel-name">—</div>' +
-      '<div id="mp-sel-hint" class="mp-sel-hint">Survolez ou cliquez un point sur la carte, ou choisissez dans la liste.</div>' +
+      '<div id="mp-sel-hint" class="mp-sel-hint">Survolez ou cliquez un point ou une piste sur la carte, ou choisissez dans la liste.</div>' +
       '<button id="mp-go" class="mp-go primary" type="button" disabled>Se téléporter</button>' +
       '</div>' +
       '<div class="mp-legend">' +
       '<span><i style="background:#ff8a2a"></i>Départ</span>' +
-      '<span><i style="background:#ffd23f"></i>Sommet</span>' +
       '<span><i style="background:#d29a6a"></i>Refuge</span>' +
+      '<span><i style="background:#d29a6a"></i>Station</span>' +
       '<span><i style="background:#38e8ff"></i>Remontée</span>' +
-      '<span><i style="background:#7fb8ff"></i>Vol</span>' +
-      '<span><i style="background:#b48cff"></i>Park</span>' +
-      '<span><i style="background:#57d68a"></i>Piste</span>' +
+      '<span><i class="bar" style="background:#2fa84f"></i>Vert</span>' +
+      '<span><i class="bar" style="background:#2f7fd6"></i>Bleu</span>' +
+      '<span><i class="bar" style="background:#d63a32"></i>Rouge</span>' +
+      '<span><i class="bar" style="background:#1c1c22"></i>Noir</span>' +
+      '<span><i class="bar" style="background:#e0ad19"></i>Jaune freeride</span>' +
       '</div>';
 
     card.appendChild(left);
@@ -258,6 +272,8 @@ export class MapView {
     this.selNameEl = panel.querySelector('#mp-sel-name') as HTMLDivElement;
     this.selHintEl = panel.querySelector('#mp-sel-hint') as HTMLDivElement;
     this.goBtn = panel.querySelector('#mp-go') as HTMLButtonElement;
+    this.layersEl = panel.querySelector('#mp-layers') as HTMLDivElement;
+    this.filtersEl = panel.querySelector('#mp-filters') as HTMLDivElement;
 
     this.tipEl = document.createElement('div');
     this.tipEl.className = 'mp-tip';
@@ -275,10 +291,77 @@ export class MapView {
     });
     this.goBtn.addEventListener('click', () => this.teleportSelected());
 
-    // Styles responsive : panneau plus etroit sur petits ecrans.
-    const media = document.createElement('style');
-    media.textContent = '@media (max-width: 980px){.mp-panel{flex-basis:250px !important;}}';
-    document.head.appendChild(media);
+    // Calques : pistes, remontees, stations.
+    this.layersEl.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button[data-layer]') as HTMLButtonElement | null;
+      if (!b) return;
+      const key = b.dataset.layer as keyof MapView['layers'];
+      if (!(key in this.layers)) return;
+      this.layers[key] = !this.layers[key];
+      this.renderLayers();
+      if (key !== 'stations') this.invalidateTrails();
+      this.draw();
+    });
+    // Filtres des pistes : couleur et type.
+    this.filtersEl.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
+      if (!b) return;
+      if (b.dataset.fdiff) this.filterDiff = b.dataset.fdiff as TrailDifficulty | 'all';
+      if (b.dataset.ftype) this.filterType = b.dataset.ftype as TrailType | 'all';
+      this.renderFilters();
+      this.invalidateTrails();
+      this.renderList();
+      this.updateSelectionPanel();
+      this.draw();
+    });
+    this.filtersEl.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      if (sel && sel.id === 'mp-ftype') {
+        this.filterType = sel.value as TrailType | 'all';
+        this.renderFilters();
+        this.invalidateTrails();
+        this.renderList();
+        this.updateSelectionPanel();
+        this.draw();
+      }
+    });
+  }
+
+  // --------------------------------------------------------- calques / filtres
+
+  private renderLayers(): void {
+    if (!this.layersEl) return;
+    const defs: Array<[keyof MapView['layers'], string, string]> = [
+      ['trails', 'Pistes', DIFFICULTY_META.red.color],
+      ['lifts', 'Remontées', '#38e8ff'],
+      ['stations', 'Stations', '#ffcf7a'],
+    ];
+    let html = '';
+    for (const [key, label, col] of defs) {
+      html += `<button type="button" data-layer="${key}" class="${this.layers[key] ? 'on' : ''}" aria-pressed="${this.layers[key] ? 'true' : 'false'}"><i style="background:${col}"></i>${label}</button>`;
+    }
+    this.layersEl.innerHTML = html;
+  }
+
+  private renderFilters(): void {
+    if (!this.filtersEl) return;
+    let html = '<span class="mp-flabel">Couleur</span>';
+    const diffs: Array<TrailDifficulty | 'all'> = ['all', ...DIFFICULTY_ORDER];
+    for (const d of diffs) {
+      const dot = d === 'all' ? '' : `<i style="background:${DIFFICULTY_META[d].color}"></i>`;
+      html += `<button type="button" data-fdiff="${d}" class="${this.filterDiff === d ? 'active' : ''}">${dot}${d === 'all' ? 'Toutes' : DIFFICULTY_META[d].label.split(' ')[0]}</button>`;
+    }
+    html += '<span class="mp-flabel">Type</span><select id="mp-ftype" aria-label="Type de piste"><option value="all">Tous</option>';
+    for (const ty of TRAIL_TYPES) {
+      html += `<option value="${ty}"${this.filterType === ty ? ' selected' : ''}>${TRAIL_TYPE_LABEL[ty]}</option>`;
+    }
+    html += '</select>';
+    this.filtersEl.innerHTML = html;
+  }
+
+  /** Vrai si la piste passe les filtres couleur / type en cours. */
+  trailMatches(t: TrailDef): boolean {
+    return (this.filterDiff === 'all' || t.difficulty === this.filterDiff) && (this.filterType === 'all' || t.type === this.filterType);
   }
 
   private renderList(): void {
@@ -289,7 +372,7 @@ export class MapView {
     const visible = this.visibleDests();
     let total = 0;
     for (const d of this.dests) if (this.match(d)) total++;
-    this.countEl.textContent = `${total} / ${this.dests.length} points`;
+    this.countEl.textContent = `${total} / ${this.dests.length} destinations`;
     if (visible.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'mp-empty';
@@ -316,8 +399,9 @@ export class MapView {
       item.setAttribute('role', 'option');
       item.title = `${d.name} — ${d.hint}`;
       const dot = document.createElement('span');
-      dot.className = 'mp-dot';
-      dot.style.background = KIND_COLOR[d.kind] ?? '#ffffff';
+      const td = this.trailByDest.get(d.id);
+      dot.className = td ? 'mp-dot trail' : 'mp-dot';
+      dot.style.background = td ? DIFFICULTY_META[td.difficulty].color : KIND_COLOR[d.kind] ?? '#ffffff';
       const main = document.createElement('span');
       main.className = 'mp-main';
       const name = document.createElement('span');
@@ -348,6 +432,13 @@ export class MapView {
   }
 
   private match(d: MapDest): boolean {
+    const td = this.trailByDest.get(d.id);
+    if (td) {
+      if (!this.trailMatches(td)) return false;
+      if (this.filterDiff !== 'all' || this.filterType !== 'all') {
+        // Filtre actif : on ne garde que les pistes (les autres destinations restent visibles).
+      }
+    }
     const q = norm(this.filter.trim());
     if (!q) return true;
     return norm(`${d.name} ${d.hint} ${d.group}`).includes(q);
@@ -455,7 +546,25 @@ export class MapView {
         best = d;
       }
     }
-    return best;
+    if (best || !this.layers.trails) return best;
+    // Aucune destination sous le curseur : on teste les traces de pistes.
+    const lim = Math.max(5, 7 * scale) * Math.max(1, scale);
+    let bt: TrailDef | null = null;
+    let btd = lim;
+    for (const t of this.trails) {
+      if (!this.trailMatches(t)) continue;
+      for (let i = 0; i < t.points.length; i += 2) {
+        const qx = ((t.points[i].x + WORLD.half) / WORLD.size) * MAP_SIZE;
+        const qy = ((t.points[i].z + WORLD.half) / WORLD.size) * MAP_SIZE;
+        const dd = Math.hypot(qx - p.x, qy - p.y);
+        if (dd < btd) {
+          btd = dd;
+          bt = t;
+        }
+      }
+    }
+    if (!bt) return null;
+    return this.destById.get(`piste-${bt.id}`) ?? null;
   }
 
   private showTip(d: MapDest, clientX: number, clientY: number): void {
@@ -480,111 +589,10 @@ export class MapView {
 
   // ------------------------------------------------------------------- rendu
 
-  private buildBase(): void {
-    const off = document.createElement('canvas');
-    off.width = GRID;
-    off.height = GRID;
-    const octx = off.getContext('2d')!;
-    const img = octx.createImageData(GRID, GRID);
-    const hs = new Float32Array(GRID * GRID);
-    const lakes = new Uint8Array(GRID * GRID);
-    const info = { h: 0, lake: false, massifIdx: -1, massifD: 1, ridge: 0, glacier: 0 };
-    const cell = WORLD.size / GRID;
-    for (let j = 0; j < GRID; j++) {
-      for (let i = 0; i < GRID; i++) {
-        const x = -WORLD.half + (i + 0.5) * cell;
-        const z = -WORLD.half + (j + 0.5) * cell;
-        this.hf.coreAt(x, z, info);
-        hs[j * GRID + i] = info.h;
-        lakes[j * GRID + i] = info.lake ? 1 : 0;
-      }
-    }
-    for (let j = 0; j < GRID; j++) {
-      for (let i = 0; i < GRID; i++) {
-        const h = hs[j * GRID + i];
-        const hl = hs[j * GRID + Math.max(0, i - 1)];
-        const hr = hs[j * GRID + Math.min(GRID - 1, i + 1)];
-        const hu = hs[Math.max(0, j - 1) * GRID + i];
-        const hd = hs[Math.min(GRID - 1, j + 1) * GRID + i];
-        const gx = (hr - hl) / (2 * cell);
-        const gz = (hd - hu) / (2 * cell);
-        // Ombrage : lumiere depuis le nord-ouest.
-        const shade = clamp(0.72 + (-gx * 0.7 - gz * 0.7) * 0.85, 0.25, 1.35);
-        let r: number;
-        let g: number;
-        let b: number;
-        if (lakes[j * GRID + i]) {
-          r = 0.42;
-          g = 0.64;
-          b = 0.84;
-        } else {
-          // Rampe hypsometrique : vallee verte -> foret -> roche -> neige.
-          const t1 = smoothstep(700, 1500, h);
-          const t2 = smoothstep(1900, 2800, h);
-          const t3 = smoothstep(2900, 3900, h);
-          r = 0.36 + 0.2 * t1 + 0.2 * t2 + 0.24 * t3;
-          g = 0.5 + 0.06 * t1 + 0.08 * t2 + 0.2 * t3;
-          b = 0.38 + 0.06 * t1 + 0.1 * t2 + 0.24 * t3;
-          r *= shade;
-          g *= shade;
-          b *= shade;
-        }
-        const o = (j * GRID + i) * 4;
-        img.data[o] = clamp(r, 0, 1) * 255;
-        img.data[o + 1] = clamp(g, 0, 1) * 255;
-        img.data[o + 2] = clamp(b, 0, 1) * 255;
-        img.data[o + 3] = 255;
-      }
-    }
-    octx.putImageData(img, 0, 0);
-    const base = document.createElement('canvas');
-    base.width = MAP_SIZE;
-    base.height = MAP_SIZE;
-    const bctx = base.getContext('2d')!;
-    bctx.imageSmoothingEnabled = true;
-    bctx.drawImage(off, 0, 0, MAP_SIZE, MAP_SIZE);
-
-    // Noms des massifs.
-    bctx.textAlign = 'center';
-    bctx.textBaseline = 'middle';
-    for (const m of MASSIFS) {
-      const px = ((m.x + WORLD.half) / WORLD.size) * MAP_SIZE;
-      const py = ((m.z + WORLD.half) / WORLD.size) * MAP_SIZE;
-      bctx.font = '600 13px system-ui, sans-serif';
-      bctx.lineWidth = 3.5;
-      bctx.strokeStyle = 'rgba(15, 25, 45, 0.75)';
-      bctx.strokeText(m.name, px, py - 4);
-      bctx.fillStyle = '#ffffff';
-      bctx.fillText(m.name, px, py - 4);
-    }
-    // Echelle (10 km) et fleche du nord.
-    const km10 = (10000 / WORLD.size) * MAP_SIZE;
-    bctx.fillStyle = 'rgba(10, 18, 34, 0.72)';
-    bctx.fillRect(18, MAP_SIZE - 46, 132, 30);
-    bctx.strokeStyle = '#ffffff';
-    bctx.lineWidth = 2;
-    bctx.beginPath();
-    bctx.moveTo(28, MAP_SIZE - 24);
-    bctx.lineTo(28 + km10, MAP_SIZE - 24);
-    bctx.stroke();
-    bctx.fillStyle = '#ffffff';
-    bctx.font = '600 12px system-ui, sans-serif';
-    bctx.textAlign = 'left';
-    bctx.fillText('10 km', 36 + km10, MAP_SIZE - 24);
-    bctx.textAlign = 'center';
-    bctx.beginPath();
-    bctx.moveTo(MAP_SIZE - 34, 22);
-    bctx.lineTo(MAP_SIZE - 44, 44);
-    bctx.lineTo(MAP_SIZE - 34, 38);
-    bctx.lineTo(MAP_SIZE - 24, 44);
-    bctx.closePath();
-    bctx.fill();
-    bctx.fillText('N', MAP_SIZE - 34, 58);
-
-    this.base = base;
-  }
-
   private drawDest(d: MapDest, mode: 'normal' | 'hover' | 'selected', ctx: CanvasRenderingContext2D): void {
+    // Les pistes sont dessinees comme traces (calque Pistes), pas comme des points.
+    if (this.trailByDest.has(d.id)) return;
+    if (d.kind === 'station' && !this.layers.stations) return;
     const p = this.destPx(d);
     const color = KIND_COLOR[d.kind] ?? '#ffffff';
     const big = mode !== 'normal';
@@ -645,6 +653,10 @@ export class MapView {
     }
   }
 
+  private ensureTrailLayer(): void {
+    ensureTrailLayer(this);
+  }
+
   private draw(): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
@@ -653,6 +665,9 @@ export class MapView {
     ctx.strokeStyle = 'rgba(255,255,255,0.5)';
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, MAP_SIZE - 2, MAP_SIZE - 2);
+    // Calques : remontees, pistes, stations (mis en cache).
+    this.ensureTrailLayer();
+    if (this.trailLayer) ctx.drawImage(this.trailLayer, 0, 0);
 
     // Destinations : normales d'abord, puis survolee / selectionnee au-dessus.
     const hovered = this.hoverId ? this.dests.find((d) => d.id === this.hoverId) ?? null : null;
@@ -664,6 +679,12 @@ export class MapView {
     }
     if (selected) this.drawDest(selected, 'selected', ctx);
     if (hovered && hovered !== selected) this.drawDest(hovered, 'hover', ctx);
+
+    // Surlignage des pistes : selectionnee puis survolee (au-dessus des points).
+    const selTrail = selected ? this.trailByDest.get(selected.id) ?? null : null;
+    const hovTrail = hovered ? this.trailByDest.get(hovered.id) ?? null : null;
+    if (selTrail) drawTrailHi(ctx, selTrail, true);
+    if (hovTrail && hovTrail !== selTrail) drawTrailHi(ctx, hovTrail, false);
 
     const m = this.marker;
     if (m) {
