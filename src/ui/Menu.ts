@@ -3,6 +3,8 @@ import { DISCIPLINE_IDS, type DisciplineId } from '../disciplines/types';
 import { DISCIPLINE_META, RARITY_COLOR, RARITY_LABEL, type EquipmentStore } from '../equipment/Equipment';
 import type { ActivityDef } from '../activities/Activities';
 import type { Progress } from '../equipment/Equipment';
+import { LOOK_CATEGORIES, LOOK_ITEMS, lookItem, lookUnlockLabel, type LookCategory } from '../character/Look';
+import { UNLOCKS, type Totals } from '../progression/Progression';
 import { DIFFICULTY_META, DIFFICULTY_ORDER, TRAIL_TYPE_LABEL, TRAIL_TYPES, type TrailDef, type TrailDifficulty, type TrailType } from '../world/Trails';
 
 export interface MenuCallbacks {
@@ -21,6 +23,10 @@ export interface MenuCallbacks {
   onTrailMap(trailId: string): void;
   /** Teleporte directement au depart de la piste. */
   onTrailGo(trailId: string): void;
+  /** Achete (si besoin) et equipe un element d'apparence. */
+  onLook(itemId: string): void;
+  /** Change la discipline affichee dans l'apercu 3D. */
+  onLookDisc(d: DisciplineId): void;
 }
 
 function el(id: string): HTMLElement {
@@ -36,6 +42,9 @@ function escapeHtml(s: string): string {
 /** Menu pause (Tab) : reglages, raccourcis, equipement par discipline, activites. */
 export class Menu {
   visible = false;
+  activeTab = 'settings';
+  lookDisc: DisciplineId = 'ski';
+  lookCat: LookCategory = 'tenue';
   private readonly root = el('menu');
   private readonly camsEl = el('menu-cams');
   private readonly qualityEl = el('menu-quality');
@@ -50,6 +59,17 @@ export class Menu {
   private readonly trailList = el('trail-list');
   private readonly trailFilters = el('trail-filters');
   private readonly trailCount = el('trail-count');
+  private readonly lookCredits = el('look-credits');
+  private readonly lookCats = el('look-cats');
+  private readonly lookItems = el('look-items');
+  private readonly lookDiscs = el('look-disc');
+  private readonly lookNote = el('look-note');
+  private readonly progHead = el('prog-head');
+  private readonly progUnlocks = el('prog-unlocks');
+  private readonly progCollections = el('prog-collections');
+  private readonly progObjectives = el('prog-objectives');
+  private readonly progRecords = el('prog-records');
+  private progressRef: Progress | null = null;
   private trails: TrailDef[] = [];
   private trailDiff: TrailDifficulty | 'all' = 'all';
   private trailType: TrailType | 'all' = 'all';
@@ -119,6 +139,26 @@ export class Menu {
       if (btn?.dataset.trailMap) cb.onTrailMap(btn.dataset.trailMap);
       else if (btn?.dataset.trailGo) cb.onTrailGo(btn.dataset.trailGo);
     });
+    // Onglet tenues : categories, objets (palette), discipline de l'apercu.
+    this.lookCats.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('button[data-lookcat]') as HTMLButtonElement | null;
+      if (btn?.dataset.lookcat) {
+        this.lookCat = btn.dataset.lookcat as LookCategory;
+        this.renderLooks();
+      }
+    });
+    this.lookItems.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('button[data-lookitem]') as HTMLButtonElement | null;
+      if (btn?.dataset.lookitem) cb.onLook(btn.dataset.lookitem);
+    });
+    this.lookDiscs.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('button[data-lookdisc]') as HTMLButtonElement | null;
+      if (btn?.dataset.lookdisc) {
+        this.lookDisc = btn.dataset.lookdisc as DisciplineId;
+        cb.onLookDisc(this.lookDisc);
+        this.renderLooks();
+      }
+    });
   }
 
   open(): void {
@@ -136,7 +176,8 @@ export class Menu {
     for (const b of Array.from(el('menu-tabs').querySelectorAll('button[data-tab]'))) {
       b.classList.toggle('active', (b as HTMLElement).dataset.tab === name);
     }
-    for (const p of ['settings', 'equipment', 'activities', 'trails']) {
+    this.activeTab = name;
+    for (const p of ['settings', 'equipment', 'activities', 'trails', 'looks', 'progress']) {
       el(`tab-${p}`).classList.toggle('hidden', p !== name);
     }
   }
@@ -267,6 +308,107 @@ export class Menu {
       html += '</div></div>';
     }
     this.actList.innerHTML = html;
+  }
+
+  // ------------------------------------------------------------ tenues
+
+  /** Onglet Tenues : apercu 3D, categories, palette d'objets et etat d'achat. */
+  setLooks(progress: Progress): void {
+    this.progressRef = progress;
+    this.renderLooks();
+  }
+
+  private renderLooks(): void {
+    const progress = this.progressRef;
+    if (!progress) return;
+    this.lookCredits.textContent = `Crédits : ${progress.data.credits} · Niveau ${progress.level()}`;
+    this.lookCats.innerHTML = LOOK_CATEGORIES.map(
+      (c) => `<button type="button" data-lookcat="${c.id}" class="${this.lookCat === c.id ? 'active' : ''}">${escapeHtml(c.label)}</button>`,
+    ).join('');
+    this.lookDiscs.innerHTML = DISCIPLINE_IDS.map((d) => {
+      const meta = DISCIPLINE_META[d];
+      return `<button type="button" data-lookdisc="${d}" class="${this.lookDisc === d ? 'active' : ''}" style="--c:${meta.color}">${escapeHtml(meta.short)}</button>`;
+    }).join('');
+    const equipped = progress.lookEquipped();
+    const list = LOOK_ITEMS.filter((i) => i.category === this.lookCat);
+    this.lookItems.innerHTML = list
+      .map((it) => {
+        const owned = progress.isLookOwned(it.id);
+        const on = equipped[it.category] === it.id;
+        const hex = `#${it.color.toString(16).padStart(6, '0')}`;
+        const hex2 = it.color2 !== undefined ? `#${it.color2.toString(16).padStart(6, '0')}` : '';
+        const swatch = hex2 ? `background:linear-gradient(135deg, ${hex} 50%, ${hex2} 50%)` : `background:${hex}`;
+        const state = owned ? (on ? 'Équipé ✓' : 'Équiper') : it.unlock.kind === 'credits' ? `Acheter · ${lookUnlockLabel(it)}` : lookUnlockLabel(it);
+        return `<button type="button" class="look-item${on ? ' active' : ''}${owned ? '' : ' locked'}" data-lookitem="${it.id}">
+          <span class="look-swatch" style="${swatch}"></span>
+          <span class="look-name">${escapeHtml(it.name)}</span>
+          <span class="look-state">${escapeHtml(state)}</span>
+        </button>`;
+      })
+      .join('');
+    this.lookNote.textContent =
+      'Les tenues par niveau se débloquent en gagnant de l’expérience ; les autres s’achètent avec les crédits des activités. Le bonnet s’affiche quand aucun casque n’est choisi. L’équipement par discipline (skis, planche, voile…) reste visible et se choisit dans l’onglet Équipement.';
+  }
+
+  // ------------------------------------------------------------ progression
+
+  /** Onglet Progression : niveau, crédits, déblocages, collections, objectifs, records. */
+  setProgress(progress: Progress, totals: Totals, activities: ActivityDef[], trails: TrailDef[]): void {
+    const info = progress.levelInfo();
+    const lvl = info.level;
+    this.progHead.innerHTML = `<div class="prog-level"><span class="prog-badge">Niveau ${lvl}</span>
+        <div class="prog-bar"><div style="width:${Math.round(info.pct * 100)}%"></div></div>
+        <span class="prog-xp">${lvl >= 60 ? 'Niveau maximum' : `${info.into} / ${info.need} XP`}</span>
+        <span class="prog-credits">${progress.data.credits} crédits</span></div>
+      <p class="muted small">XP gagnée dans les activités, les pistes découvertes, les remontées, les sommets et les objectifs. Les crédits servent à acheter équipements et tenues.</p>`;
+
+    let uh = '';
+    let lastLevel = 0;
+    for (const u of UNLOCKS) {
+      if (u.level !== lastLevel) {
+        lastLevel = u.level;
+        uh += `<div class="prog-tier">Palier ${u.level}</div>`;
+      }
+      const ok = lvl >= u.level;
+      uh += `<div class="prog-row${ok ? ' done' : ''}"><span class="prog-dot">${ok ? '✓' : u.level}</span><span class="prog-main"><b>${escapeHtml(u.name)}</b><small>${escapeHtml(u.desc)}</small></span><span class="prog-state">${ok ? 'Débloqué' : `Verrouillé — niveau ${u.level}`}</span></div>`;
+    }
+    this.progUnlocks.innerHTML = uh;
+
+    const cols = progress.collections(totals);
+    const globalPct = Math.round(cols.slice(0, 5).reduce((a, c) => a + c.pct, 0) / 5);
+    this.progCollections.innerHTML =
+      `<div class="prog-global">Complétion du domaine : <b>${globalPct} %</b></div>` +
+      cols
+        .map(
+          (c) => `<div class="prog-col"><div class="prog-col-head"><span>${escapeHtml(c.name)}</span><span>${c.done} / ${c.total} · ${c.pct} %</span></div><div class="prog-bar"><div style="width:${c.pct}%"></div></div></div>`,
+        )
+        .join('');
+
+    const objs = progress.objectives();
+    const objRow = (o: { def: { name: string; target: number; rewardCredits: number; rewardXp: number; metric: string }; state: { progress: number; done: boolean } }) => {
+      const pct = Math.min(100, Math.round((o.state.progress / o.def.target) * 100));
+      const unit = o.def.metric === 'credits' ? 'crédits' : o.def.metric === 'distance' ? 'm' : '';
+      return `<div class="prog-row${o.state.done ? ' done' : ''}"><span class="prog-dot">${o.state.done ? '✓' : '…'}</span><span class="prog-main"><b>${escapeHtml(o.def.name)}</b><small>${Math.round(o.state.progress)} / ${o.def.target} ${unit} · +${o.def.rewardCredits} crédits · +${o.def.rewardXp} XP</small><span class="prog-bar mini"><span style="width:${pct}%"></span></span></span><span class="prog-state">${o.state.done ? 'Réussi' : 'En cours'}</span></div>`;
+    };
+    this.progObjectives.innerHTML =
+      `<div class="prog-tier">Objectifs du jour</div>${objs.daily.map(objRow).join('')}<div class="prog-tier">Défi de la semaine</div>${objs.weekly.map(objRow).join('')}`;
+
+    const actNames = new Map(activities.map((a) => [a.id, a.name]));
+    const recRows: string[] = [];
+    for (const a of activities) {
+      const r = progress.record(a.id);
+      if (r.completions > 0) recRows.push(`<div class="prog-row done"><span class="prog-dot">★</span><span class="prog-main"><b>${escapeHtml(a.name)}</b><small>${r.bestTime.toFixed(1)} s · ${r.completions} réussite${r.completions > 1 ? 's' : ''}</small></span></div>`);
+    }
+    const trailNames = new Map(trails.map((t) => [t.id, t.name]));
+    const trailRecs = Object.entries(progress.data.trails)
+      .sort((a, b) => b[1].bestSpeed - a[1].bestSpeed)
+      .slice(0, 8);
+    for (const [id, st] of trailRecs) {
+      recRows.push(`<div class="prog-row done"><span class="prog-dot">▲</span><span class="prog-main"><b>${escapeHtml(trailNames.get(id) ?? id)}</b><small>${Math.round(st.bestSpeed * 3.6)} km/h · ${st.runs} descente${st.runs > 1 ? 's' : ''}</small></span></div>`);
+    }
+    this.progRecords.innerHTML = recRows.length > 0 ? recRows.join('') : '<p class="muted small">Aucun record pour l’instant : terminez une activité ou descendez une piste.</p>';
+    void actNames;
+    void lookItem;
   }
 
   // ------------------------------------------------------------ pistes
