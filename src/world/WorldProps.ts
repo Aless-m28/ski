@@ -2,6 +2,7 @@ import type { Heightfield } from './Heightfield';
 import type { Biome, SurfaceInfo } from './Biome';
 import { clamp, hash2 } from './Random';
 import type { CollisionHit } from '../physics/SkiPhysics';
+import type { TrailsNetwork } from './Trails';
 
 /** Taille d'une cellule de props (arbres, rochers) en metres. */
 export const PROP_CELL = 64;
@@ -55,8 +56,8 @@ export interface BuildingDef {
 function pickSpecies(h: number, h1: number, h4: number, nearBuilding: boolean): number {
   if (nearBuilding) return h1 < 0.5 ? 4 : h4 < 0.55 ? 1 : 0;
   if (h < 1500) return h4 < 0.32 ? 2 : h4 < 0.44 ? 4 : h1 < 0.5 ? 1 : 0;
-  if (h > 2000) return h4 < 0.46 ? 3 : h4 < 0.78 ? 1 : 0;
-  return h4 < 0.24 ? 2 : h4 < 0.36 ? 3 : h4 < 0.72 ? 1 : 0;
+  if (h > 2000) return h4 < 0.2 ? 3 : h4 < 0.74 ? 1 : 0;
+  return h4 < 0.24 ? 2 : h4 < 0.32 ? 3 : h4 < 0.72 ? 1 : 0;
 }
 
 /** Facteur d'echelle par essence (les pins et melezes sont plus hauts). */
@@ -82,6 +83,7 @@ function treeScale(species: number, h1: number, h4: number): number {
  */
 export class WorldProps {
   buildings: BuildingDef[] = [];
+  private trails: TrailsNetwork | null = null;
   private readonly treeCells = new Map<number, TreeInst[]>();
   private readonly rockCells = new Map<number, RockInst[]>();
   private readonly info: SurfaceInfo = {
@@ -110,6 +112,13 @@ export class WorldProps {
 
   setBuildings(list: BuildingDef[]): void {
     this.buildings = list;
+  }
+
+  /** Reseau de pistes : les arbres et rochers sont degages des traces. */
+  setTrails(net: TrailsNetwork): void {
+    this.trails = net;
+    this.treeCells.clear();
+    this.rockCells.clear();
   }
 
   /** Sapins d'une cellule (deterministe, mis en cache). */
@@ -141,6 +150,8 @@ export class WorldProps {
           break;
         }
       }
+      // Piste : aucun arbre sur la neige damée (bande de la piste + 2 m).
+      if (this.trails && this.trails.trailAt(x, z, 2)) continue;
       if (nearBuilding) {
         if (h3 > 0.55) continue;
       } else {
@@ -186,6 +197,7 @@ export class WorldProps {
         }
       }
       if (blocked) continue;
+      if (this.trails && this.trails.trailAt(x, z, 1.5)) continue;
       const scale = 0.9 + h4 * 1.7;
       // Forme choisie selon la pente : dalles et blocs a plat, aiguilles et eclats en paroi.
       const steep = info.rock > 0.72;

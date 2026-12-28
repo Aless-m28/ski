@@ -41,9 +41,11 @@ const LIMIT = WORLD.half - 200;
 
 const GROUP_ORDER = [
   'Départ',
+  'Stations & villages',
   'Sommets',
   'Refuges',
   'Remontées',
+  'Pistes',
   'Zones de vol',
   'Snowpark & freeride',
   'Départs d’activités',
@@ -289,12 +291,19 @@ export function buildDestinations(
     });
   }
 
-  const rank = (g: string): number => {
-    const i = GROUP_ORDER.indexOf(g);
-    return i < 0 ? GROUP_ORDER.length : i;
-  };
-  out.sort((a, b) => rank(a.group) - rank(b.group) || a.name.localeCompare(b.name, 'fr') || a.id.localeCompare(b.id));
-  return out;
+  return sortDestinations(out);
+}
+
+/** Rang d'un groupe de destinations (les pistes sont regroupees par massif). */
+function destRank(g: string): number {
+  if (g.startsWith('Pistes')) return GROUP_ORDER.indexOf('Pistes') + 0.5;
+  const i = GROUP_ORDER.indexOf(g);
+  return i < 0 ? GROUP_ORDER.length : i;
+}
+
+/** Tri stable et deterministe des destinations (groupes, puis nom, puis id). */
+export function sortDestinations(list: MapDest[]): MapDest[] {
+  return list.sort((a, b) => destRank(a.group) - destRank(b.group) || a.group.localeCompare(b.group, 'fr') || a.name.localeCompare(b.name, 'fr') || a.id.localeCompare(b.id));
 }
 
 /** Libelle court d'une discipline (pour l'infobulle / la liste). */

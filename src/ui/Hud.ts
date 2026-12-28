@@ -23,6 +23,14 @@ export interface ActivityHud {
   info: string;
 }
 
+export interface TrailHud {
+  name: string;
+  /** Couleur de difficulte (vert, bleu, rouge, noir, jaune) ou gris hors-piste. */
+  color: string;
+  info: string;
+  dark?: boolean;
+}
+
 export interface LiftHud {
   name: string;
   kind: string;
@@ -61,6 +69,11 @@ export class Hud {
   private readonly liftKind = el('lift-kind');
   private readonly liftTime = el('lift-time');
   private readonly liftArrival = el('lift-arrival');
+  private readonly trailEl = el('hud-trail');
+  private readonly trailDot = el('hud-trail-dot');
+  private readonly trailName = el('hud-trail-name');
+  private readonly trailInfo = el('hud-trail-info');
+  private lastTrail = '';
   private readonly destEl = el('hud-dest');
   private readonly destName = el('dest-name');
   private readonly destInfo = el('dest-info');
@@ -121,6 +134,18 @@ export class Hud {
     this.actName.textContent = a.name;
     this.actProgress.textContent = a.progress;
     this.actInfo.textContent = a.info;
+  }
+
+  /** Piste en cours : pastille de couleur, nom, massif et denivele restant. */
+  setTrail(t: TrailHud): void {
+    const key = `${t.name}|${t.color}|${t.info}`;
+    if (key === this.lastTrail) return;
+    this.lastTrail = key;
+    this.trailDot.style.background = t.color;
+    this.trailName.textContent = t.name;
+    this.trailInfo.textContent = t.info;
+    this.trailEl.classList.toggle('hors', t.name === 'Hors-piste');
+    this.trailEl.classList.toggle('lift', t.name === 'Remontée');
   }
 
   /** Bandeau de remontee : nom, type, temps restant, gare d'arrivee. */
