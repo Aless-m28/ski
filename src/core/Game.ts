@@ -18,23 +18,29 @@ import { SnowSpray } from '../render/Particles';
 import { PlayerView } from '../render/PlayerView';
 import { WorldFeatureViews } from '../render/WorldFeatureViews';
 import { LiftViews } from '../render/LiftViews';
-import { Hud, type DisciplineChip } from '../ui/Hud';
+import { Hud } from '../ui/Hud';
 import { Menu } from '../ui/Menu';
 import { MapView } from '../ui/MapView';
-import { buildDestinations, type MapDest } from '../ui/Destinations';
+import { buildDestinations, sortDestinations, type MapDest } from '../ui/Destinations';
 import { QUALITY_PRESETS, Settings, keyLabel, nextCameraMode, type CameraMode, type QualityName } from './Settings';
 import { clamp, damp } from '../world/Random';
 import { DISCIPLINE_IDS, NEUTRAL_INPUT, type DisciplineId, type PlayerInput, type RigState, type StepContext } from '../disciplines/types';
 import { DisciplineManager } from '../disciplines/DisciplineManager';
-import { SnowboardPhysics, type BoardState } from '../disciplines/SnowboardPhysics';
+import { SnowboardPhysics } from '../disciplines/SnowboardPhysics';
 import { DISCIPLINE_META, EquipmentStore, Progress, itemById } from '../equipment/Equipment';
 import { ActivityRunner, buildActivities, type ActivityDef, type ActivityEvent } from '../activities/Activities';
 import { buildLifts, LiftSystem, LIFT_KIND_LABEL, type LiftDef } from '../world/Lifts';
 import { updateDestBanner, embarkLift, stepLiftRide, teleportTo } from './GameActions';
+import { placeAt, startGame, requestLock, openMenu, closeMenu, openMap, closeMap, setCheckpoint, useCheckpoint, restart, openTrail } from './UiFlow';
 import { applyCamera, setCamera, setQuality, applyQuality, onResize, updateWorldStreaming } from './Presentation';
 import { handleActivityEvents, onFlightLanded, startActivity, stopActivity } from './ActivityFlow';
 import { debugSnapshot } from './DebugSnapshot';
-import type { SkiState } from '../physics/SkiPhysics';
+import { updateDisciplineHud, updateActivityHud, updateTrailHud, refreshMenu } from './HudSync';
+import { buildTrails, trailDest, type TrailsNetwork, type TrailDef } from '../world/Trails';
+import { buildResorts, buildTrailRefuges, resortBuildingDefs, resortDest, type ResortDef, type TrailRefuge } from '../world/Resorts';
+import { ResortViews } from '../render/ResortViews';
+import { TrailViews } from '../render/TrailViews';
+import { NpcViews } from '../render/NpcViews';
 import type { Vec3 } from '../physics/Terrain';
 
 type Phase = 'loading' | 'start' | 'playing' | 'menu' | 'map';
@@ -94,6 +100,14 @@ export class Game {
   readonly liftSys: LiftSystem;
   readonly liftViews: LiftViews;
   readonly mapDests: MapDest[];
+  readonly trails: TrailsNetwork;
+  readonly resorts: ResortDef[];
+  readonly trailRefuges: TrailRefuge[];
+  readonly trailViews: TrailViews;
+  readonly resortViews: ResortViews;
+  readonly npcViews: NpcViews;
+  /** Piste sous le joueur (HUD), null hors-piste ou en remontee. */
+  currentTrail: TrailDef | null = null;
 
   readonly spawn: SpawnPoint;
   sites: BuildingSite[] = [];
@@ -149,9 +163,19 @@ export class Game {
 
     const snowTex = createSnowTexture();
     this.props = new WorldProps(this.hf, this.biome);
+    // Remontees, reseau de pistes (250+), stations / villages, refuges de bord de piste.
+    this.lifts = buildLifts(this.hf, this.spawn);
+    this.trails = buildTrails(this.hf, this.lifts, this.spawn);
+    this.resorts = buildResorts(this.hf, this.lifts);
+    this.trailRefuges = buildTrailRefuges(this.hf, this.trails);
+    this.props.setTrails(this.trails);
+    // Pistes damees : bande lissee + corduroy dans le shader du terrain.
+    const groomTracks = this.trails.trails
+      .filter((t) => t.type === 'groomed' || t.type === 'mogul')
+      .map((t) => ({ points: t.points, discipline: 'trail', halfWidth: t.width / 2 + 1.5 }));
     this.streamer = new TerrainStreamer(this.scene, this.hf, this.biome, this.props, snowTex, QUALITY_PRESETS[this.settings.data.quality].stream, {
       areas: this.features.areas,
-      tracks: this.features.tracks,
+      tracks: [...this.features.tracks, ...groomTracks],
     });
     this.sky = new Sky(this.scene);
     this.sky.setShadows(true);
@@ -166,11 +190,18 @@ export class Game {
     this.featureViews = new WorldFeatureViews(this.scene, this.hf, this.features);
     this.posts = new PostFX(this.renderer, this.scene, this.rig.camera);
 
-    // Remontees mecaniques (gares, lignes, porteurs) et destinations de la carte.
-    this.lifts = buildLifts(this.hf, this.spawn);
+    // Remontees mecaniques (gares, lignes, porteurs), balisage, stations et PNJ.
     this.liftSys = new LiftSystem(this.lifts);
     this.liftViews = new LiftViews(this.scene, this.hf, this.lifts);
-    this.mapDests = buildDestinations(this.hf, this.features, { defs: this.lifts }, this.spawn, this.activities);
+    this.trailViews = new TrailViews(this.scene, this.hf, this.trails, this.activities.map((a) => ({ x: a.site.x, z: a.site.z, yaw: a.site.yaw, discipline: a.discipline })));
+    this.resortViews = new ResortViews(this.scene, this.resorts, this.trailRefuges);
+    this.npcViews = new NpcViews(this.scene, this.hf, this.lifts, this.trails, this.resorts);
+    // Destinations : points d'interet, stations et villages, puis une entree par piste.
+    this.mapDests = sortDestinations([
+      ...buildDestinations(this.hf, this.features, { defs: this.lifts }, this.spawn, this.activities),
+      ...this.resorts.map(resortDest),
+      ...this.trails.trails.map(trailDest),
+    ]);
 
     this.rideView = this.dm.view();
 
@@ -222,8 +253,13 @@ export class Game {
         this.refreshMenu();
       },
       onKey: (d, code) => this.handleRebind(d, code),
+      onTrailMap: (id) => this.openTrail(id, false),
+      onTrailGo: (id) => this.openTrail(id, true),
     });
     this.map = new MapView(this.hf, () => this.closeMap(), (dest) => this.teleportTo(dest));
+    this.map.setTrails(this.trails.trails);
+    this.map.setLifts(this.lifts);
+    this.map.setResorts(this.resorts);
     this.map.setDestinations(this.mapDests);
 
     byId('btn-start').addEventListener('click', () => this.startGame());
@@ -256,10 +292,11 @@ export class Game {
       [
         'Construction des refuges…',
         () => {
-          const { group, defs } = createBuildings(this.sites);
-          this.scene.add(group);
-          this.buildingDefs = defs;
-          this.props.setBuildings(defs);
+          const built = createBuildings(this.sites);
+          this.scene.add(built.group);
+          // Collisions : refuges + batiments des stations + refuges de bord de piste.
+          this.buildingDefs = [...built.defs, ...resortBuildingDefs(this.resorts), ...this.trailRefuges.map((r) => r.def)];
+          this.props.setBuildings(this.buildingDefs);
         },
       ],
       ['Taille des premières pentes…', () => this.streamer.preload(sp.x, sp.z, 400)],
@@ -285,9 +322,12 @@ export class Game {
     this.player.update('ski', v, 0.016);
     this.featureViews.update(0);
     this.liftViews.update(0, 0);
+    this.trailViews.update(0, 0);
+    this.resortViews.update(0);
+    this.npcViews.update(0, 0);
 
     const slope = (this.hf.slopeAngle(sp.x, sp.z) * 180) / Math.PI;
-    this.startInfo.textContent = `${sp.massif} · ${Math.round(sp.altitude).toLocaleString('fr-FR')} m · pente ${slope.toFixed(0)}° · domaine de ${WORLD.size / 1000} km · ${MASSIFS.length} massifs · ${DISCIPLINE_IDS.length} disciplines · ${this.lifts.length} remontées`;
+    this.startInfo.textContent = `${sp.massif} · ${Math.round(sp.altitude).toLocaleString('fr-FR')} m · pente ${slope.toFixed(0)}° · domaine de ${WORLD.size / 1000} km · ${MASSIFS.length} massifs · ${DISCIPLINE_IDS.length} disciplines · ${this.lifts.length} remontées · ${this.trails.trails.length} pistes · ${this.resorts.length} stations`;
 
     this.loadingEl.classList.add('hidden');
     this.startEl.classList.remove('hidden');
@@ -317,6 +357,9 @@ export class Game {
     if (this.phase === 'loading') return;
     this.sky.tick(time);
     this.liftViews.update(dt, time);
+    this.trailViews.update(dt, time);
+    this.resortViews.update(time);
+    this.npcViews.update(dt, time);
 
     // Raccourcis globaux.
     if (this.input.consumePressed('Tab')) {
@@ -484,6 +527,7 @@ export class Game {
       });
       this.updateDisciplineHud();
       this.updateActivityHud();
+      updateTrailHud(this);
       this.updateDestBanner(dt);
       this.map.updateMarker({
         x: v.pos.x,
@@ -502,46 +546,9 @@ export class Game {
 
   // ------------------------------------------------------------------ remontees / carte (voir GameActions)
 
-  updateDisciplineHud(): void {
-    const chips: DisciplineChip[] = [];
-    for (const id of DISCIPLINE_IDS) {
-      const chk = this.dm.canSwitch(id);
-      chips.push({
-        id,
-        key: keyLabel(this.settings.data.keys[id]),
-        name: DISCIPLINE_META[id].short,
-        state: id === this.dm.current ? 'current' : chk.ok ? 'ok' : 'blocked',
-        reason: chk.reason,
-      });
-    }
-    this.hud.setDisciplines(this.dm.current, chips, this.equip.equippedItem(this.dm.current).name);
-  }
-
-  updateActivityHud(): void {
-    const run = this.runner.run;
-    if (!run) {
-      this.hud.setActivity(null);
-      return;
-    }
-    const v = this.dm.view();
-    const rec = this.progress.record(run.def.id);
-    const recTxt = rec.bestTime > 0 ? `record ${rec.bestTime.toFixed(1)} s` : 'aucun record';
-    if (run.status === 'running') {
-      this.hud.setActivity({
-        name: run.def.name,
-        progress: this.runner.progressText(v, this.dm.trickScore()),
-        info: `${run.time.toFixed(1)} s · ${recTxt} · +${run.def.credits} crédits`,
-      });
-    } else if (run.status === 'done') {
-      this.hud.setActivity({
-        name: `${run.def.name} — réussi !`,
-        progress: `${run.finalTime.toFixed(1)} s`,
-        info: `+${run.def.credits} crédits${run.reason ? ' · ' + run.reason : ''}`,
-      });
-    } else {
-      this.hud.setActivity({ name: `${run.def.name} — échoué`, progress: run.reason || 'Échec', info: 'Relancez l’activité depuis le menu (Tab)' });
-    }
-  }
+  updateDisciplineHud(): void { updateDisciplineHud(this); }
+  updateActivityHud(): void { updateActivityHud(this); }
+  updateTrailHud(): void { updateTrailHud(this); }
 
   // --------------------------------------------------------------- disciplines
 
@@ -595,152 +602,20 @@ export class Game {
     }
   }
 
-  refreshMenu(): void {
-    this.menu.setState(this.settings.data.camera, this.settings.data.quality, this.settings.data.sensitivity, this.checkpoint?.name ?? null);
-    this.menu.setKeys(this.settings.data.keys);
-    this.menu.setEquipment(this.equip);
-    const run = this.runner.run;
-    this.menu.setActivities(this.activities, this.progress, run?.def.id ?? null, run?.status ?? null);
-  }
+  refreshMenu(): void { refreshMenu(this); }
 
-  // ---------------------------------------------------------------- actions
-
-  placeAt(id: DisciplineId, x: number, z: number, yaw: number, speed = 0): void {
-    this.dm.place(id, x, z, yaw, speed);
-    this.lastDisc = id;
-    this.acc = 0;
-    this.steer = 0;
-    this.pendingJump = false;
-    this.spray.reset();
-    this.rig.reset();
-  }
-
-  startGame(): void {
-    if (this.phase !== 'start') return;
-    this.startEl.classList.add('hidden');
-    this.hud.show();
-    this.phase = 'playing';
-    this.input.mouseActive = true;
-    this.input.flush();
-    this.wasLocked = false;
-    this.applyCamera(this.settings.data.camera);
-    this.input.requestPointerLock();
-    this.hud.toast('ZQSD pour diriger · V pour changer de vue · E pour embarquer · 1-6 disciplines · M carte', 5000);
-  }
-
-  requestLock(): void {
-    this.wasLocked = false;
-    this.input.requestPointerLock();
-  }
-
-  openMenu(): void {
-    if (this.phase !== 'playing') return;
-    this.phase = 'menu';
-    this.input.mouseActive = false;
-    this.input.exitPointerLock();
-    this.wasLocked = false;
-    this.input.flush();
-    this.refreshMenu();
-    this.menu.open();
-  }
-
-  closeMenu(relock = true): void {
-    if (this.phase !== 'menu') return;
-    this.menu.close();
-    this.phase = 'playing';
-    this.hud.show();
-    this.input.mouseActive = true;
-    this.input.flush();
-    if (relock) this.requestLock();
-  }
-
-  openMap(from: 'playing' | 'menu' | 'start'): void {
-    this.mapReturn = from;
-    this.input.mouseActive = false;
-    this.input.exitPointerLock();
-    this.wasLocked = false;
-    this.input.flush();
-    this.hud.hide();
-    this.phase = 'map';
-    this.map.open();
-    const v = this.dm.view();
-    this.map.updateMarker({
-      x: v.pos.x,
-      z: v.pos.z,
-      yaw: v.yaw,
-      altitude: v.pos.y,
-      massif: this.hf.massifNameAt(v.pos.x, v.pos.z),
-    });
-  }
-
-  closeMap(): void {
-    if (this.phase !== 'map') return;
-    this.map.close();
-    if (this.mapReturn === 'menu') {
-      this.phase = 'menu';
-      this.input.flush();
-      this.refreshMenu();
-      this.menu.open();
-    } else if (this.mapReturn === 'start') {
-      this.phase = 'start';
-      this.input.flush();
-    } else {
-      this.phase = 'playing';
-      this.hud.show();
-      this.input.mouseActive = true;
-      this.input.flush();
-      this.requestLock();
-    }
-  }
-
-  setCheckpoint(b: BuildingDef): void {
-    const n = this.hf.normalAt(b.x, b.z);
-    const dl = Math.hypot(n.x, n.z) || 1;
-    const dx = n.x / dl;
-    const dz = n.z / dl;
-    const x = clamp(b.x + dx * (b.r + 3.5), -WORLD.half + 200, WORLD.half - 200);
-    const z = clamp(b.z + dz * (b.r + 3.5), -WORLD.half + 200, WORLD.half - 200);
-    this.checkpoint = { x, z, yaw: Math.atan2(dx, dz), name: b.name };
-    this.hud.toast(`Point de reprise défini : ${b.name} (${Math.round(this.hf.heightAt(x, z))} m)`);
-  }
-
-  useCheckpoint(): void {
-    const cp = this.checkpoint;
-    if (!cp) {
-      this.hud.toast('Aucun refuge visité : appuyez sur E près d’un refuge');
-      return;
-    }
-    this.stopActivity();
-    this.liftSys.stop();
-    this.placeAt(this.dm.current, cp.x, cp.z, cp.yaw);
-    this.phase = 'playing';
-    this.hud.show();
-    this.input.mouseActive = true;
-    this.input.flush();
-    this.hud.toast(`Reprise au refuge : ${cp.name}`);
-  }
-
-  restart(): void {
-    const sp = this.spawn;
-    this.stopActivity();
-    this.liftSys.stop();
-    this.hud.setLift(null);
-    this.placeAt('ski', sp.x, sp.z, sp.yaw);
-    const s = this.dm.controllers.ski.state as SkiState;
-    s.distance = 0;
-    s.maxSpeed = 0;
-    s.crashes = 0;
-    s.jumps = 0;
-    s.landings = 0;
-    const b = this.dm.controllers.snowboard.state as BoardState;
-    b.trickScore = 0;
-    this.phase = 'playing';
-    this.hud.show();
-    this.input.mouseActive = true;
-    this.input.flush();
-    this.requestLock();
-    this.hud.toast(`Retour au départ : ${sp.massif} (${Math.round(sp.altitude)} m)`);
-  }
+  // ------------------------------------------------- actions (voir UiFlow)
+  placeAt(id: DisciplineId, x: number, z: number, yaw: number, speed = 0): void { placeAt(this, id, x, z, yaw, speed); }
+  startGame(): void { startGame(this); }
+  requestLock(): void { requestLock(this); }
+  openMenu(): void { openMenu(this); }
+  closeMenu(relock = true): void { closeMenu(this, relock); }
+  openMap(from: 'playing' | 'menu' | 'start'): void { openMap(this, from); }
+  closeMap(): void { closeMap(this); }
+  setCheckpoint(b: BuildingDef): void { setCheckpoint(this, b); }
+  useCheckpoint(): void { useCheckpoint(this); }
+  restart(): void { restart(this); }
+  openTrail(trailId: string, go: boolean): void { openTrail(this, trailId, go); }
 
   // ------------------------------------------- delegations (voir GameActions, Presentation, ActivityFlow, DebugSnapshot)
 
