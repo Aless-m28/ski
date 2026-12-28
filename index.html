@@ -17,6 +17,7 @@
           <div class="hud-alt"><span id="hud-altitude">0</span><small>m</small></div>
           <div class="hud-sub" id="hud-massif">—</div>
           <div class="hud-sub" id="hud-slope">Pente 0°</div>
+          <div class="hud-trail" id="hud-trail"><i id="hud-trail-dot"></i><span class="hud-trail-name" id="hud-trail-name">Hors-piste</span><span class="hud-trail-info" id="hud-trail-info">—</span></div>
         </div>
         <div class="hud-panel hud-top-right">
           <div class="hud-chip" id="hud-snow">Neige : —</div>
@@ -101,6 +102,7 @@
             <button type="button" data-tab="settings" class="active">Réglages</button>
             <button type="button" data-tab="equipment">Équipement</button>
             <button type="button" data-tab="activities">Activités</button>
+            <button type="button" data-tab="trails">Pistes</button>
           </div>
           <div class="tab-panel" id="tab-settings">
           <div class="menu-grid">
@@ -159,6 +161,12 @@
           <div class="tab-panel hidden" id="tab-activities">
             <p class="muted" id="act-credits">Crédits : 0 — records locaux enregistrés sur cet appareil.</p>
             <div class="act-list" id="act-list"></div>
+          </div>
+
+          <div class="tab-panel hidden" id="tab-trails">
+            <p class="muted" id="trail-count">—</p>
+            <div class="trail-filters" id="trail-filters"></div>
+            <div class="trail-list" id="trail-list"></div>
           </div>
         </div>
       </div>

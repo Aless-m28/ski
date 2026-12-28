@@ -3,6 +3,7 @@ import { DISCIPLINE_IDS, type DisciplineId } from '../disciplines/types';
 import { DISCIPLINE_META, RARITY_COLOR, RARITY_LABEL, type EquipmentStore } from '../equipment/Equipment';
 import type { ActivityDef } from '../activities/Activities';
 import type { Progress } from '../equipment/Equipment';
+import { DIFFICULTY_META, DIFFICULTY_ORDER, TRAIL_TYPE_LABEL, TRAIL_TYPES, type TrailDef, type TrailDifficulty, type TrailType } from '../world/Trails';
 
 export interface MenuCallbacks {
   onResume(): void;
@@ -16,6 +17,10 @@ export interface MenuCallbacks {
   onStartActivity(id: string): void;
   onStopActivity(): void;
   onKey(d: DisciplineId, code: string): void;
+  /** Ouvre la carte avec la piste selectionnee (surlignage). */
+  onTrailMap(trailId: string): void;
+  /** Teleporte directement au depart de la piste. */
+  onTrailGo(trailId: string): void;
 }
 
 function el(id: string): HTMLElement {
@@ -42,6 +47,12 @@ export class Menu {
   private readonly equipCredits = el('equip-credits');
   private readonly actList = el('act-list');
   private readonly actCredits = el('act-credits');
+  private readonly trailList = el('trail-list');
+  private readonly trailFilters = el('trail-filters');
+  private readonly trailCount = el('trail-count');
+  private trails: TrailDef[] = [];
+  private trailDiff: TrailDifficulty | 'all' = 'all';
+  private trailType: TrailType | 'all' = 'all';
   private readonly camButtons = new Map<CameraMode, HTMLButtonElement>();
   private readonly qualityButtons = new Map<QualityName, HTMLButtonElement>();
   private keys: KeyMap | null = null;
@@ -94,6 +105,20 @@ export class Menu {
       if (btn?.dataset.act === '__stop') cb.onStopActivity();
       else if (btn?.dataset.act) cb.onStartActivity(btn.dataset.act);
     });
+    // Onglet pistes : filtres (couleur, type) et actions (carte, teleportation).
+    this.trailFilters.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
+      if (!btn) return;
+      if (btn.dataset.tdiff) this.trailDiff = btn.dataset.tdiff as TrailDifficulty | 'all';
+      if (btn.dataset.ttype) this.trailType = btn.dataset.ttype as TrailType | 'all';
+      this.renderTrailFilters();
+      this.renderTrails();
+    });
+    this.trailList.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
+      if (btn?.dataset.trailMap) cb.onTrailMap(btn.dataset.trailMap);
+      else if (btn?.dataset.trailGo) cb.onTrailGo(btn.dataset.trailGo);
+    });
   }
 
   open(): void {
@@ -111,7 +136,7 @@ export class Menu {
     for (const b of Array.from(el('menu-tabs').querySelectorAll('button[data-tab]'))) {
       b.classList.toggle('active', (b as HTMLElement).dataset.tab === name);
     }
-    for (const p of ['settings', 'equipment', 'activities']) {
+    for (const p of ['settings', 'equipment', 'activities', 'trails']) {
       el(`tab-${p}`).classList.toggle('hidden', p !== name);
     }
   }
@@ -242,5 +267,79 @@ export class Menu {
       html += '</div></div>';
     }
     this.actList.innerHTML = html;
+  }
+
+  // ------------------------------------------------------------ pistes
+
+  /** Liste des pistes du domaine, groupees par massif, avec filtres couleur / type. */
+  setTrails(trails: TrailDef[]): void {
+    this.trails = trails;
+    this.renderTrailFilters();
+    this.renderTrails();
+  }
+
+  private renderTrailFilters(): void {
+    let html = '<span class="tf-label">Couleur</span>';
+    const diffs: Array<[TrailDifficulty | 'all', string]> = [
+      ['all', 'Toutes'],
+      ['green', 'Vert'],
+      ['blue', 'Bleu'],
+      ['red', 'Rouge'],
+      ['black', 'Noir'],
+      ['yellow', 'Jaune'],
+    ];
+    for (const [id, label] of diffs) {
+      const dot = id === 'all' ? '' : `<i style="background:${DIFFICULTY_META[id].color}"></i>`;
+      html += `<button type="button" data-tdiff="${id}" class="${this.trailDiff === id ? 'active' : ''}">${dot}${label}</button>`;
+    }
+    html += '<span class="tf-label">Type</span>';
+    const types: Array<[TrailType | 'all', string]> = [['all', 'Tous']];
+    for (const ty of TRAIL_TYPES) types.push([ty, TRAIL_TYPE_LABEL[ty]]);
+    for (const [id, label] of types) {
+      html += `<button type="button" data-ttype="${id}" class="${this.trailType === id ? 'active' : ''}">${label}</button>`;
+    }
+    this.trailFilters.innerHTML = html;
+  }
+
+  private renderTrails(): void {
+    const list = this.trails.filter(
+      (t) => (this.trailDiff === 'all' || t.difficulty === this.trailDiff) && (this.trailType === 'all' || t.type === this.trailType),
+    );
+    const filtered = this.trailDiff !== 'all' || this.trailType !== 'all';
+    this.trailCount.textContent = `${list.length} piste${list.length > 1 ? 's' : ''}${filtered ? ' correspondante' + (list.length > 1 ? 's' : '') : ''} sur ${this.trails.length} · ${DIFFICULTY_ORDER.length} couleurs · ${TRAIL_TYPES.length} types`;
+    if (list.length === 0) {
+      this.trailList.innerHTML = '<p class="muted">Aucune piste ne correspond à ces filtres.</p>';
+      return;
+    }
+    // Regroupement par massif, dans l'ordre d'apparition (tri par numero).
+    const groups = new Map<string, TrailDef[]>();
+    for (const t of list) {
+      const arr = groups.get(t.massif) ?? [];
+      arr.push(t);
+      groups.set(t.massif, arr);
+    }
+    let html = '';
+    for (const [massif, arr] of groups) {
+      arr.sort((a, b) => a.number - b.number);
+      html += `<div class="trail-massif"><span>${escapeHtml(massif)}</span><small>${arr.length} piste${arr.length > 1 ? 's' : ''}</small></div><div class="trail-list-grid">`;
+      for (const t of arr) {
+        const meta = DIFFICULTY_META[t.difficulty];
+        const metaTxt = `${meta.label} · ${TRAIL_TYPE_LABEL[t.type]} · ${Math.round(t.length).toLocaleString('fr-FR')} m · ${Math.round(t.drop)} m de dénivelé · pente moy. ${t.avgSlope.toFixed(0)}° / max ${t.maxSlope.toFixed(0)}° · ${escapeHtml(t.level)}`;
+        html += `<div class="trail-row" data-diff="${t.difficulty}">
+          <span class="trail-dot" style="background:${meta.color}"></span>
+          <div class="trail-main">
+            <div class="trail-name">${escapeHtml(t.name)}</div>
+            <div class="trail-meta">${metaTxt}</div>
+            <div class="trail-ends">${escapeHtml(t.startName)} → ${escapeHtml(t.endName)}</div>
+          </div>
+          <div class="trail-actions">
+            <button type="button" data-trail-map="${escapeHtml(t.id)}" title="Afficher et surligner cette piste sur la carte">Carte</button>
+            <button type="button" class="primary" data-trail-go="${escapeHtml(t.id)}" title="Se téléporter au départ de cette piste">Aller</button>
+          </div>
+        </div>`;
+      }
+      html += '</div>';
+    }
+    this.trailList.innerHTML = html;
   }
 }
