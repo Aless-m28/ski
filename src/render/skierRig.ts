@@ -7,7 +7,14 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { clamp } from '../game/terrain';
 import type { SkierState } from '../game/physics';
+import type { EquipmentKind } from '../game/disciplines';
 import { makeCanvasTexture, roundRectPath } from './textures';
+
+export interface RigCosmetics {
+  outfit: 'default' | 'gold' | 'night';
+  board: 'default' | 'freeride';
+  sled: 'default' | 'carbon';
+}
 
 type PoseInput = {
   steer: number;
@@ -86,6 +93,15 @@ export class SkierRig {
   private readonly poleL = new THREE.Group();
   private readonly poleR = new THREE.Group();
   private readonly pelvisMesh: THREE.Mesh;
+  private readonly boardGroup = new THREE.Group();
+  private readonly sledGroup = new THREE.Group();
+  private readonly matJacket: THREE.MeshStandardMaterial;
+  private readonly matJacketDark: THREE.MeshStandardMaterial;
+  private readonly matSki: THREE.MeshStandardMaterial;
+  private readonly matSkiCream: THREE.MeshStandardMaterial;
+  private readonly matBoard: THREE.MeshStandardMaterial;
+  private readonly matSled: THREE.MeshStandardMaterial;
+  private equipment: EquipmentKind = 'skis';
 
   // Lissage des poses.
   private crouch = 0.12;
@@ -104,12 +120,18 @@ export class SkierRig {
 
     const matJacket = new THREE.MeshStandardMaterial({ color: '#ff5a24', roughness: 0.56, metalness: 0.03, envMapIntensity: 0.65 });
     const matJacketDark = new THREE.MeshStandardMaterial({ color: '#c33c12', roughness: 0.62, metalness: 0.02 });
+    this.matJacket = matJacket;
+    this.matJacketDark = matJacketDark;
     const matCream = new THREE.MeshStandardMaterial({ color: '#f2ede3', roughness: 0.6, metalness: 0.02 });
     const matPants = new THREE.MeshStandardMaterial({ color: '#152133', roughness: 0.76, metalness: 0.02 });
     const matPantsDark = new THREE.MeshStandardMaterial({ color: '#0d1725', roughness: 0.8, metalness: 0.02 });
     const matBoot = new THREE.MeshStandardMaterial({ color: '#1a222d', roughness: 0.48, metalness: 0.18 });
     const matSki = new THREE.MeshStandardMaterial({ color: '#ff6426', roughness: 0.34, metalness: 0.12, envMapIntensity: 0.85 });
     const matSkiCream = new THREE.MeshStandardMaterial({ color: '#f5f1e7', roughness: 0.4, metalness: 0.05 });
+    this.matSki = matSki;
+    this.matSkiCream = matSkiCream;
+    this.matBoard = new THREE.MeshStandardMaterial({ color: '#16a7c9', roughness: 0.38, metalness: 0.1, envMapIntensity: 0.85 });
+    this.matSled = new THREE.MeshStandardMaterial({ color: '#e2482f', roughness: 0.42, metalness: 0.18, envMapIntensity: 0.8 });
     const matBinding = new THREE.MeshStandardMaterial({ color: '#202a36', roughness: 0.4, metalness: 0.45 });
     const matHelmet = new THREE.MeshStandardMaterial({ color: '#f6f3ec', roughness: 0.3, metalness: 0.06, envMapIntensity: 0.85 });
     const matGoggleFrame = new THREE.MeshStandardMaterial({ color: '#ff7a3d', roughness: 0.42, metalness: 0.08 });
@@ -345,6 +367,76 @@ export class SkierRig {
     makePole(this.poleR, 1);
     this.lean.add(this.poleL, this.poleR);
 
+    // ── Snowboard : planche large, fixations et deux boots ─────────────────────
+    {
+      const board = rounded(0.3, 0.05, 1.62, 0.05, this.matBoard, 3);
+      board.position.set(0, 0.075, 0.02);
+      this.boardGroup.add(board);
+      const stripe = rounded(0.16, 0.014, 1.12, 0.014, matSkiCream, 1);
+      stripe.position.set(0, 0.104, -0.02);
+      this.boardGroup.add(stripe);
+      for (const z of [-0.82, 0.86]) {
+        const tip = rounded(0.3, 0.05, 0.24, 0.05, this.matBoard, 2);
+        tip.position.set(0, 0.105 + Math.abs(z - 0.02) * 0.05, z);
+        tip.rotation.x = z > 0 ? -0.32 : 0.32;
+        this.boardGroup.add(tip);
+      }
+      for (const side of [-1, 1] as const) {
+        const binding = rounded(0.24, 0.1, 0.17, 0.03, matBinding, 2);
+        binding.position.set(0, 0.145, side * 0.27);
+        this.boardGroup.add(binding);
+        const boot = rounded(0.15, 0.19, 0.32, 0.055, matBoot, 2);
+        boot.position.set(side * 0.02, 0.24, side * 0.27);
+        boot.rotation.y = side * 0.42;
+        this.boardGroup.add(boot);
+      }
+    }
+    this.boardGroup.visible = false;
+    this.lean.add(this.boardGroup);
+
+    // ── Luge : deux patins, plateau, dossier et poignées ──────────────────────
+    {
+      for (const side of [-1, 1] as const) {
+        const runner = rounded(0.055, 0.07, 1.75, 0.028, matBinding, 2);
+        runner.position.set(side * 0.235, 0.055, 0.02);
+        this.sledGroup.add(runner);
+        const curl = rounded(0.055, 0.07, 0.3, 0.028, matBinding, 2);
+        curl.position.set(side * 0.235, 0.115, 0.95);
+        curl.rotation.x = -0.55;
+        this.sledGroup.add(curl);
+        for (const z of [-0.55, 0.58]) {
+          const post = rounded(0.05, 0.2, 0.06, 0.018, matBinding, 1);
+          post.position.set(side * 0.235, 0.16, z);
+          this.sledGroup.add(post);
+        }
+        const handle = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.02, 6, 14, Math.PI), matBinding);
+        handle.position.set(side * 0.285, 0.36, 0.45);
+        handle.rotation.y = Math.PI / 2;
+        this.sledGroup.add(handle);
+      }
+      const deck = rounded(0.46, 0.085, 1.18, 0.045, this.matSled, 3);
+      deck.position.set(0, 0.255, 0.02);
+      this.sledGroup.add(deck);
+      const seat = rounded(0.4, 0.1, 0.6, 0.05, matPantsDark, 2);
+      seat.position.set(0, 0.33, -0.14);
+      this.sledGroup.add(seat);
+      const back = rounded(0.42, 0.42, 0.09, 0.045, this.matSled, 2);
+      back.position.set(0, 0.52, -0.58);
+      back.rotation.x = -0.24;
+      this.sledGroup.add(back);
+      const stripe = rounded(0.47, 0.022, 1.05, 0.01, matSkiCream, 1);
+      stripe.position.set(0, 0.3, 0.02);
+      this.sledGroup.add(stripe);
+      for (const side of [-1, 1] as const) {
+        const boot = rounded(0.15, 0.19, 0.34, 0.055, matBoot, 2);
+        boot.position.set(side * 0.13, 0.39, 0.42);
+        boot.rotation.x = 0.35;
+        this.sledGroup.add(boot);
+      }
+    }
+    this.sledGroup.visible = false;
+    this.lean.add(this.sledGroup);
+
     // Ombres.
     this.root.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -359,6 +451,31 @@ export class SkierRig {
   /** Signale un atterrissage pour l'écrasement des jambes. */
   triggerLanding(impact: number): void {
     this.squash = clamp(impact / 10.5, 0, 1.1);
+  }
+
+  /** Affiche l'équipement de la discipline et applique les déblocages cosmétiques. */
+  setEquipment(kind: EquipmentKind, cosmetics?: RigCosmetics): void {
+    this.equipment = kind;
+    const skis = kind === 'skis';
+    this.skiL.visible = skis;
+    this.skiR.visible = skis;
+    this.poleL.visible = skis;
+    this.poleR.visible = skis;
+    this.boardGroup.visible = kind === 'snowboard';
+    this.sledGroup.visible = kind === 'sled';
+    if (cosmetics) {
+      const outfit = cosmetics.outfit;
+      this.matJacket.color.set(outfit === 'gold' ? '#e0a52e' : outfit === 'night' ? '#1b3a6b' : '#ff5a24');
+      this.matJacketDark.color.set(outfit === 'gold' ? '#a66d12' : outfit === 'night' ? '#0e2346' : '#c33c12');
+      this.matSki.color.set(outfit === 'night' ? '#38bdf8' : '#ff6426');
+      this.matSkiCream.color.set(outfit === 'gold' ? '#fff3c4' : '#f5f1e7');
+      this.matBoard.color.set(cosmetics.board === 'freeride' ? '#0e7490' : '#16a7c9');
+      this.matSled.color.set(cosmetics.sled === 'carbon' ? '#1f2937' : '#e2482f');
+    }
+  }
+
+  getEquipment(): EquipmentKind {
+    return this.equipment;
   }
 
   update(dt: number, state: SkierState, pose: PoseInput): void {
@@ -398,6 +515,14 @@ export class SkierRig {
       rollT = -steer * (0.13 + 0.47 * speedNorm) * (0.45 + 0.55 * Math.min(1, speed / 5));
     }
 
+    const eq = this.equipment;
+    if (eq === 'sled' && state.status !== 'crashed') {
+      crouchT = Math.max(crouchT, 0.8);
+      rollT *= 0.6;
+    } else if (eq === 'snowboard' && state.status !== 'crashed') {
+      crouchT += 0.03;
+    }
+
     this.crouch = damp(this.crouch, crouchT + this.squash * 0.22, 9, safeDt);
     this.roll = damp(this.roll, rollT, state.status === 'crashed' ? 11 : 8.5, safeDt);
     this.visSteer = damp(this.visSteer, state.status === 'crashed' ? 0 : steer, 11, safeDt);
@@ -419,6 +544,9 @@ export class SkierRig {
     this.root.rotation.y = state.yaw;
     this.lean.rotation.z = rollTotal;
     this.lean.rotation.x = 0.015 * fall;
+    // Snowboard : corps de profil, planche alignée avec la trajectoire.
+    this.lean.rotation.y = damp(this.lean.rotation.y, eq === 'snowboard' && state.status !== 'crashed' ? -0.55 : 0, 9, safeDt);
+    this.boardGroup.rotation.y = 0.55;
 
     // Skis : chasse-neige au freinage, légère ouverture, carres.
     const wedge = brake * 0.36 - (1 - brake) * Math.abs(steer) * 0.015;
@@ -437,11 +565,16 @@ export class SkierRig {
     // ── Bassin & torse ───────────────────────────────────────────────────────
     const pelvis = new THREE.Vector3(
       this.visSteer * 0.055 * (1 - air * 0.6) + 0.01 * Math.sin(performance.now() * 0.0017) * (state.status === 'ready' ? 1 : 0),
-      0.955 - 0.265 * crouch,
-      0.04 + 0.105 * crouch,
+      0.955 - 0.265 * crouch - (eq === 'sled' ? 0.275 : 0),
+      0.04 + 0.105 * crouch + (eq === 'sled' ? 0.06 : 0),
     );
-    const torsoAngle =
+    let torsoAngle =
       0.14 + 0.16 * crouch + 0.4 * tuck + 0.17 * brake + 0.11 * speedNorm * (1 - air) + 0.16 * air + 0.22 * fall;
+    if (eq === 'sled' && state.status !== 'crashed') {
+      torsoAngle = 0.06 + 0.1 * brake + 0.14 * air + 0.08 * speedNorm * (1 - air);
+    } else if (eq === 'snowboard' && state.status !== 'crashed') {
+      torsoAngle += 0.05 + 0.06 * Math.abs(this.visSteer);
+    }
 
     this.pelvisMesh.position.copy(pelvis);
     this.pelvisMesh.rotation.x = torsoAngle * 0.42;
@@ -456,10 +589,15 @@ export class SkierRig {
 
     // ── Jambes (IK 2 os) ─────────────────────────────────────────────────────
     const kneeHint = new THREE.Vector3(0.12, 0.16, 1).lerp(new THREE.Vector3(0.75 * Math.sign(this.visSteer || 1), 0.55, 0.15), fall * 0.55);
-    const ankleY = 0.4;
+    const ankleY = eq === 'sled' ? 0.46 : eq === 'snowboard' ? 0.36 : 0.4;
     for (const side of [-1, 1] as const) {
       const hip = new THREE.Vector3(pelvis.x + side * 0.112, pelvis.y - 0.015, pelvis.z);
-      const ankle = new THREE.Vector3(side * (stanceX + 0.005), ankleY, -0.02 + brake * side * side * 0.025);
+      const ankle =
+        eq === 'sled'
+          ? new THREE.Vector3(side * 0.13, ankleY, 0.48 + air * 0.08)
+          : eq === 'snowboard'
+            ? new THREE.Vector3(side * 0.14, ankleY, side * 0.23)
+            : new THREE.Vector3(side * (stanceX + 0.005), ankleY, -0.02 + brake * side * side * 0.025);
       const hint = kneeHint.clone();
       hint.x = Math.abs(hint.x) * side + side * 0.06;
       const knee = new THREE.Vector3();
@@ -495,6 +633,11 @@ export class SkierRig {
       off.x += side * fall * 0.26 + fall * fallSign * 0.15;
       off.y += fall * 0.1;
       off.z += fall * 0.08;
+      if (eq === 'sled') {
+        off.lerp(new THREE.Vector3(side * 0.17 + side * fall * 0.22, -0.26 + fall * 0.1, 0.32 + fall * 0.06), 0.84);
+      } else if (eq === 'snowboard') {
+        off.lerp(new THREE.Vector3(side * 0.3 + side * fall * 0.22, -0.1 + fall * 0.1, 0.12 + fall * 0.08), 0.28 + 0.36 * air + 0.45 * fall);
+      }
 
       const hand = shoulder.clone().add(off);
       const reach = hand.clone().sub(shoulder);

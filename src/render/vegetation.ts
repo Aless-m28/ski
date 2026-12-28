@@ -221,7 +221,7 @@ export interface VegetationResult {
  * Plante les sapins et disperse les rochers autour de la combe.
  * Les arbres restent hors de la piste damée et des zones du domaine.
  */
-export function createVegetation(layout: ResortLayout, lowPower: boolean): VegetationResult {
+export function createVegetation(layout: ResortLayout, lowPower: boolean, extraAvoid?: (x: number, z: number) => boolean): VegetationResult {
   const group = new THREE.Group();
   group.name = 'vegetation';
   const colliders: Collider[] = [];
@@ -313,6 +313,7 @@ export function createVegetation(layout: ResortLayout, lowPower: boolean): Veget
     if (dTrail < 3.6 + rng() * 1.8) continue;
     if (isAvoided(x, z, 1.5)) continue;
     if (liftDist(x, z) < 6.5) continue;
+    if (extraAvoid && extraAvoid(x, z)) continue;
 
     // Clairières et bosquets.
     const density = fbm(x * 0.0082 + 1.7, z * 0.0082 - 4.2, 3, 133);
@@ -397,6 +398,7 @@ export function createVegetation(layout: ResortLayout, lowPower: boolean): Veget
     if (dTrail < 1.1) continue;
     if (isAvoided(x, z, 2.5)) continue;
     if (liftDist(x, z) < 5) continue;
+    if (extraAvoid && extraAvoid(x, z)) continue;
     if (heightAt(x, z) > WORLD.startY + 290) continue;
 
     const big = rng() < 0.17;

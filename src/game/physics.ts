@@ -4,6 +4,16 @@
  * contrôlé au freinage, saut, chute et relevé, poudreuse hors-piste.
  */
 import { WORLD, clamp, lerp, heightAt, trailCenterX, trailDistance, trailYaw, isOutOfBounds } from './terrain';
+import { DISCIPLINES, type DisciplineId, type DisciplineSpec } from './disciplines';
+
+export interface PhysicsConditions {
+  gripMul: number;
+  dragMul: number;
+  offTrailDragMul: number;
+  maxSpeedMul: number;
+}
+
+export const DEFAULT_CONDITIONS: PhysicsConditions = { gripMul: 1, dragMul: 1, offTrailDragMul: 1, maxSpeedMul: 1 };
 
 export type SkierStatus = 'ready' | 'skiing' | 'airborne' | 'crashed' | 'finished';
 
@@ -192,9 +202,42 @@ export function respawnOnTrail(state: SkierState, world: SkiWorld = VALMONT_WORL
 
 export class SkiPhysics {
   readonly world: SkiWorld;
+  private discipline: DisciplineSpec = DISCIPLINES.alpine;
+  private conditions: PhysicsConditions = { ...DEFAULT_CONDITIONS };
+  private finishEnabled = true;
+  private trailProbe: ((x: number, z: number) => boolean) | null = null;
 
   constructor(world: SkiWorld = VALMONT_WORLD) {
     this.world = world;
+  }
+
+  /** Change la discipline (physique et équipement). */
+  setDiscipline(id: DisciplineId): void {
+    this.discipline = DISCIPLINES[id] ?? DISCIPLINES.alpine;
+  }
+
+  getDiscipline(): DisciplineSpec {
+    return this.discipline;
+  }
+
+  /** Applique les conditions de neige/météo (multiplicateurs de glisse). */
+  setConditions(conditions: Partial<PhysicsConditions>): void {
+    this.conditions = { ...DEFAULT_CONDITIONS, ...conditions };
+  }
+
+  /** Active ou non la ligne d'arrivée intégrée (celle de la Combe du Chamois). */
+  setFinishEnabled(enabled: boolean): void {
+    this.finishEnabled = enabled;
+  }
+
+  /** Sonde « sur une piste damée » du domaine (sinon, piste historique de la Combe). */
+  setTrailProbe(probe: ((x: number, z: number) => boolean) | null): void {
+    this.trailProbe = probe;
+  }
+
+  private isOffTrail(x: number, z: number): boolean {
+    if (this.trailProbe) return !this.trailProbe(x, z);
+    return this.world.trailDistance(x, z) > 0.5;
   }
 
   /** Fait chuter le skieur (obstacle, réception ratée, dérapage). */
@@ -283,14 +326,17 @@ export class SkiPhysics {
 
     state.runTime += dt;
 
+    const disc = this.discipline.physics;
+    const cond = this.conditions;
+
     // ── Phase aérienne ───────────────────────────────────────────────────────
     if (state.status === 'airborne') {
       state.airTime += dt;
-      const deltaYaw = steer * AIR_STEER_RATE * dt;
+      const deltaYaw = steer * AIR_STEER_RATE * disc.airSteerMul * dt;
       state.yaw += deltaYaw;
-      state.airSpin += deltaYaw;
+      if (disc.canTrick) state.airSpin += deltaYaw;
 
-      const turns = Math.floor((Math.abs(state.airSpin) + 0.35) / (Math.PI * 2));
+      const turns = disc.canTrick ? Math.floor((Math.abs(state.airSpin) + 0.35) / (Math.PI * 2)) : 0;
       if (turns > state.trickTurns) {
         state.trickTurns = turns;
         events.push({ type: 'trick', turns });
@@ -309,7 +355,7 @@ export class SkiPhysics {
       state.brakeAmount = damp(state.brakeAmount, 0, 8, dt);
       state.speed = Math.hypot(state.vx, state.vz);
       state.maxSpeed = Math.max(state.maxSpeed, state.speed * 3.6);
-      state.offTrail = world.trailDistance(state.x, state.z) > 0.5;
+      state.offTrail = this.isOffTrail(state.x, state.z);
 
       const ground = world.heightAt(state.x, state.z);
       if (state.y <= ground && state.vy <= 0) {
@@ -329,7 +375,7 @@ export class SkiPhysics {
         state.lastImpact = impact;
         state.speed = speed;
 
-        const badLanding = (speed > 5.5 && slipAngle > 1.0) || impact > 15.5;
+        const badLanding = (speed > 5.5 && slipAngle > Math.max(1.0, disc.slipThreshold + 0.08)) || impact > 15.5;
         if (badLanding) {
           const side = Math.sign(state.vx * Math.cos(state.yaw) - state.vz * Math.sin(state.yaw)) || state.crashSide;
           events.push(this.enterCrash(state, side, 'landing'));
@@ -360,7 +406,7 @@ export class SkiPhysics {
     const speedNorm = clamp(speedBefore / 28, 0, 1);
     const authority = 0.35 + 0.65 * Math.min(1, speedBefore / 6);
     const brakeGrip = brake > 0.15;
-    const turnRate = (1.7 - 0.5 * speedNorm) * authority * (brakeGrip ? 0.82 : 1);
+    const turnRate = (1.7 - 0.5 * speedNorm) * authority * (brakeGrip ? 0.82 : 1) * disc.turnMul;
     state.yaw += steer * turnRate * dt;
 
     // Gravité projetée sur le plan tangent.
@@ -378,7 +424,7 @@ export class SkiPhysics {
     let vf = state.vx * fx + state.vz * fz;
     let vr = state.vx * rx + state.vz * rz;
 
-    const offTrail = world.trailDistance(state.x, state.z) > 0.5;
+    const offTrail = this.isOffTrail(state.x, state.z);
     const tuck = brakeGrip ? 0 : clamp(forward, 0, 1);
 
     // Prise de carre : la glisse latérale est absorbée par les carres.
@@ -389,19 +435,23 @@ export class SkiPhysics {
       grip = 9.0 + 3.6 * Math.abs(steer);
     }
     if (offTrail) grip *= 0.72;
+    grip *= disc.gripMul * cond.gripMul;
     vr *= Math.exp(-grip * dt);
 
     // Freinage : les skis en chasse-neige mordent la neige.
     if (brake > 0.01) {
-      const decel = BRAKE_DECEL * brake * (offTrail ? 0.85 : 1) * dt;
+      const decel = BRAKE_DECEL * brake * disc.brakeMul * (offTrail ? 0.85 : 1) * dt;
       if (Math.abs(vf) <= decel) vf = 0;
       else vf -= Math.sign(vf) * decel;
     }
 
     // Traînée aérodynamique + frottement de glisse + poudreuse hors-piste.
-    const dragK = lerp(DRAG_NORMAL, DRAG_TUCK, tuck) + (brakeGrip ? 0.0018 * brake : 0) + (offTrail ? OFF_TRAIL_DRAG : 0);
+    const dragK =
+      lerp(DRAG_NORMAL, DRAG_TUCK, tuck) * disc.dragMul * cond.dragMul +
+      (brakeGrip ? 0.0018 * brake : 0) +
+      (offTrail ? OFF_TRAIL_DRAG * disc.offTrailDragMul * cond.offTrailDragMul : 0);
     vf -= vf * Math.abs(vf) * dragK * dt;
-    if (Math.abs(vf) > 0.12) vf -= Math.sign(vf) * ROLL_FRICTION * dt;
+    if (Math.abs(vf) > 0.12) vf -= Math.sign(vf) * ROLL_FRICTION * disc.rollFrictionMul * dt;
     else if (brakeGrip && Math.abs(vf) < 0.3) vf = 0;
     // Légère perte d'énergie en virage appuyé.
     if (Math.abs(steer) > 0.05 && Math.abs(vf) > 1) vf -= Math.sign(vf) * Math.abs(steer) * 0.28 * dt;
@@ -409,10 +459,11 @@ export class SkiPhysics {
     state.vx = fx * vf + rx * vr;
     state.vz = fz * vf + rz * vr;
 
-    // Limite de sécurité.
+    // Limite de sécurité (discipline + météo).
+    const maxSpeedMs = MAX_SPEED_MS * disc.maxSpeedMul * cond.maxSpeedMul;
     const rawSpeed = Math.hypot(state.vx, state.vz);
-    if (rawSpeed > MAX_SPEED_MS) {
-      const k = MAX_SPEED_MS / rawSpeed;
+    if (rawSpeed > maxSpeedMs) {
+      const k = maxSpeedMs / rawSpeed;
       state.vx *= k;
       state.vz *= k;
     }
@@ -422,7 +473,7 @@ export class SkiPhysics {
     state.y = world.heightAt(state.x, state.z);
     state.speed = Math.hypot(state.vx, state.vz);
     state.maxSpeed = Math.max(state.maxSpeed, state.speed * 3.6);
-    state.offTrail = world.trailDistance(state.x, state.z) > 0.5;
+    state.offTrail = this.isOffTrail(state.x, state.z);
 
     const slipAngle = Math.atan2(Math.abs(vr), Math.max(0.01, Math.abs(vf)));
     state.slip = clamp(slipAngle / 0.95, 0, 1);
@@ -431,7 +482,7 @@ export class SkiPhysics {
     state.brakeAmount = damp(state.brakeAmount, brake, 12, dt);
 
     // Dérapage critique (freinage appuyé en virage à vitesse élevée) → chute.
-    if (slipAngle > 0.92 && state.speed > 6.2) {
+    if (slipAngle > disc.slipThreshold && state.speed > 6.2) {
       state.slipTimer += dt;
       if (state.slipTimer > 0.1) {
         events.push(this.enterCrash(state, Math.sign(steer) || 1, 'slip'));
@@ -442,8 +493,8 @@ export class SkiPhysics {
     }
 
     // Saut.
-    if (jump) {
-      state.vy = 5.4 + 0.06 * Math.min(state.speed, 28);
+    if (jump && disc.canJump) {
+      state.vy = (5.4 + 0.06 * Math.min(state.speed, 28)) * disc.jumpMul;
       state.y = state.y + 0.04;
       state.status = 'airborne';
       state.airTime = 0;
@@ -459,6 +510,7 @@ export class SkiPhysics {
   private checkFinish(state: SkierState, events: PhysicsEvent[]): PhysicsEvent[] {
     const world = this.world;
     if (
+      this.finishEnabled &&
       (state.status === 'skiing' || state.status === 'airborne') &&
       !state.finished &&
       state.z >= world.finishZ &&

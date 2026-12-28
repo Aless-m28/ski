@@ -15,6 +15,9 @@ export interface InputFrame extends Axes {
   reset: boolean;
   camera: boolean;
   pause: boolean;
+  interact: boolean;
+  discipline: boolean;
+  map: boolean;
 }
 
 export const KEY_BINDINGS = {
@@ -26,6 +29,9 @@ export const KEY_BINDINGS = {
   reset: ['KeyR'],
   camera: ['KeyC'],
   pause: ['Escape', 'KeyP'],
+  interact: ['KeyE'],
+  discipline: ['KeyT'],
+  map: ['KeyM'],
 } as const;
 
 const ALL_GAME_KEYS = new Set<string>(Object.values(KEY_BINDINGS).flat());
@@ -94,6 +100,9 @@ export interface GamepadMapping {
   reset: boolean;
   camera: boolean;
   pause: boolean;
+  interact: boolean;
+  discipline: boolean;
+  map: boolean;
 }
 
 /** Mapping standard d'une manette (stick gauche, A = saut, X = repli, Y = caméra, Start = pause). */
@@ -104,6 +113,9 @@ export function readGamepad(pad: GamepadLike | null | undefined): GamepadMapping
     reset: false,
     camera: false,
     pause: false,
+    interact: false,
+    discipline: false,
+    map: false,
   };
   if (!pad) return empty;
   const stickX = applyDeadzone(clamp(pad.axes[0] ?? 0, -1, 1), PAD_DEADZONE);
@@ -120,13 +132,16 @@ export function readGamepad(pad: GamepadLike | null | undefined): GamepadMapping
       brake: Math.max(0, y),
     },
     jump: pressed(0),
+    interact: pressed(1),
     reset: pressed(2),
     camera: pressed(3),
+    discipline: pressed(4),
+    map: pressed(8),
     pause: pressed(9),
   };
 }
 
-type EdgeAction = 'jump' | 'reset' | 'camera' | 'pause';
+type EdgeAction = 'jump' | 'reset' | 'camera' | 'pause' | 'interact' | 'discipline' | 'map';
 
 /** Gestionnaire d'entrées temps réel (navigateur). */
 export class InputManager {
@@ -134,7 +149,7 @@ export class InputManager {
   private readonly pending = new Set<EdgeAction>();
   private joystick = { x: 0, y: 0 };
   private active = false;
-  private prevPad = { jump: false, reset: false, camera: false, pause: false };
+  private prevPad = { jump: false, reset: false, camera: false, pause: false, interact: false, discipline: false, map: false };
   private padConnected = false;
 
   constructor(private readonly target: Window = window) {
@@ -177,6 +192,9 @@ export class InputManager {
     if ((KEY_BINDINGS.reset as readonly string[]).includes(e.code)) this.pending.add('reset');
     if ((KEY_BINDINGS.camera as readonly string[]).includes(e.code)) this.pending.add('camera');
     if ((KEY_BINDINGS.pause as readonly string[]).includes(e.code)) this.pending.add('pause');
+    if ((KEY_BINDINGS.interact as readonly string[]).includes(e.code)) this.pending.add('interact');
+    if ((KEY_BINDINGS.discipline as readonly string[]).includes(e.code)) this.pending.add('discipline');
+    if ((KEY_BINDINGS.map as readonly string[]).includes(e.code)) this.pending.add('map');
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
@@ -216,10 +234,21 @@ export class InputManager {
     const axes = combineAxes(keyAxes, joyAxes, pad.axes);
 
     const padJump = pad.jump && !this.prevPad.jump;
+    const padInteract = pad.interact && !this.prevPad.interact;
     const padReset = pad.reset && !this.prevPad.reset;
     const padCamera = pad.camera && !this.prevPad.camera;
+    const padDiscipline = pad.discipline && !this.prevPad.discipline;
+    const padMap = pad.map && !this.prevPad.map;
     const padPause = pad.pause && !this.prevPad.pause;
-    this.prevPad = { jump: pad.jump, reset: pad.reset, camera: pad.camera, pause: pad.pause };
+    this.prevPad = {
+      jump: pad.jump,
+      reset: pad.reset,
+      camera: pad.camera,
+      pause: pad.pause,
+      interact: pad.interact,
+      discipline: pad.discipline,
+      map: pad.map,
+    };
 
     const frame: InputFrame = {
       ...axes,
@@ -227,6 +256,9 @@ export class InputManager {
       reset: this.pending.has('reset') || padReset,
       camera: this.pending.has('camera') || padCamera,
       pause: this.pending.has('pause') || padPause,
+      interact: this.pending.has('interact') || padInteract,
+      discipline: this.pending.has('discipline') || padDiscipline,
+      map: this.pending.has('map') || padMap,
     };
     this.pending.clear();
     return frame;

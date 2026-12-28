@@ -24,6 +24,8 @@ const FRAGMENT = /* glsl */ `
   uniform vec3 uHorizon;
   uniform vec3 uSunColor;
   uniform float uTime;
+  uniform float uCloudCover;
+  uniform float uStars;
 
   float hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -72,8 +74,21 @@ const FRAGMENT = /* glsl */ `
     col += uSunColor * (glowWide * 0.1 + glowMid * 0.3 + glowTight * 0.85);
 
     // Disque solaire HDR (déclenche un bloom doux sans blanchir la scène).
+    float coverDim = 1.0 - 0.86 * uCloudCover;
     float disk = smoothstep(0.99955, 0.99982, sunDot);
-    col += vec3(1.0, 0.93, 0.8) * disk * 4.5;
+    col += vec3(1.0, 0.93, 0.8) * disk * 4.5 * coverDim * mix(1.0, 0.2, uStars);
+
+    // Étoiles et lune la nuit.
+    if (uStars > 0.01 && dir.y > 0.015) {
+      vec2 sp = dir.xz / (dir.y + 0.38) * 230.0;
+      vec2 cell = floor(sp);
+      float h = hash(cell);
+      float twinkle = 0.65 + 0.35 * sin(uTime * 1.4 + h * 93.0);
+      float star = smoothstep(0.9962, 0.9995, h) * twinkle;
+      col += vec3(0.82, 0.9, 1.0) * star * uStars * 1.9;
+      float moon = smoothstep(0.9993, 0.99972, sunDot);
+      col += vec3(0.82, 0.9, 1.0) * moon * uStars * (1.0 - 0.7 * uCloudCover) * 1.8;
+    }
 
     // Cirrus procéduraux, projetés sur une voûte à altitude finie.
     float cloudMask = 0.0;
@@ -87,17 +102,21 @@ const FRAGMENT = /* glsl */ `
       float wispy = fbm(p * vec2(4.2, 1.6) + vec2(2.0, 9.0) + wind * 2.0);
       float wisps = smoothstep(0.57, 0.8, wispy) * 0.4;
       float fade = smoothstep(0.012, 0.18, dir.y) * (1.0 - smoothstep(0.72, 1.0, dir.y) * 0.55);
-      cloudMask = clamp((shape + wisps) * fade, 0.0, 1.0);
-      // Garde le soleil bien visible.
-      cloudMask *= 1.0 - 0.86 * smoothstep(0.985, 0.9995, sunDot);
+      float rawCloud = clamp(shape + wisps, 0.0, 1.0);
+      float heavy = clamp(uCloudCover * 1.15 + uCloudCover * 0.55 * fbm(p * 0.95 + wind * 0.7 + vec2(3.7, 1.1)), 0.0, 1.0);
+      cloudMask = clamp(rawCloud + heavy * (1.0 - rawCloud * 0.5), 0.0, 1.0) * fade;
+      // Garde le soleil bien visible par temps clair.
+      cloudMask *= 1.0 - (1.0 - uCloudCover) * 0.86 * smoothstep(0.985, 0.9995, sunDot);
 
       vec3 cloudShade = vec3(0.58, 0.72, 0.93);
       vec3 cloudLight = vec3(1.12, 1.03, 0.93);
       float lit = clamp(0.35 + 0.5 * detail + 0.6 * sunDot, 0.0, 1.0);
       vec3 cloudCol = mix(cloudShade, cloudLight, lit);
-      cloudCol += vec3(1.0, 0.55, 0.28) * pow(sunDot, 3.0) * 0.3;
+      cloudCol += vec3(1.0, 0.55, 0.28) * pow(sunDot, 3.0) * 0.3 * (1.0 - uCloudCover * 0.8);
       cloudCol *= 0.95 + 0.45 * shape;
-      col = mix(col, cloudCol, cloudMask * 0.86);
+      cloudCol = mix(cloudCol, vec3(0.52, 0.58, 0.66), uCloudCover * 0.62);
+      cloudCol *= mix(1.0, 0.22, uStars);
+      col = mix(col, cloudCol, cloudMask * 0.9);
     }
 
     // Micro-dithering pour éviter les bandes dans le dégradé.
@@ -117,6 +136,8 @@ export class SkyDome {
     uHorizon: { value: THREE.Color };
     uSunColor: { value: THREE.Color };
     uTime: { value: number };
+    uCloudCover: { value: number };
+    uStars: { value: number };
   };
 
   constructor() {
@@ -127,6 +148,8 @@ export class SkyDome {
       uHorizon: { value: new THREE.Color('#d8e6f5') },
       uSunColor: { value: new THREE.Color('#ffd9a6') },
       uTime: { value: 0 },
+      uCloudCover: { value: 0 },
+      uStars: { value: 0 },
     };
     const material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
@@ -146,5 +169,24 @@ export class SkyDome {
   update(cameraPosition: THREE.Vector3, time: number): void {
     this.mesh.position.copy(cameraPosition);
     this.uniforms.uTime.value = time;
+  }
+
+  /** Met à jour les couleurs, la couverture nuageuse et les étoiles. */
+  setEnvironment(env: {
+    sunDir: [number, number, number];
+    zenith: string;
+    mid: string;
+    horizon: string;
+    sunColor: string;
+    cloudCover: number;
+    stars: number;
+  }): void {
+    this.uniforms.uSunDir.value.set(env.sunDir[0], env.sunDir[1], env.sunDir[2]);
+    this.uniforms.uZenith.value.set(env.zenith);
+    this.uniforms.uMid.value.set(env.mid);
+    this.uniforms.uHorizon.value.set(env.horizon);
+    this.uniforms.uSunColor.value.set(env.sunColor);
+    this.uniforms.uCloudCover.value = env.cloudCover;
+    this.uniforms.uStars.value = env.stars;
   }
 }

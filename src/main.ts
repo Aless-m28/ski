@@ -1,4 +1,5 @@
 import './style.css';
+import './lot2.css';
 import { Game } from './game/Game';
 import { GameUI } from './ui/ui';
 
@@ -16,6 +17,19 @@ const ui = new GameUI({
   onJump: () => game?.handleTouchJump(),
   onRecover: () => game?.handleTouchRecover(),
   onJoystick: (x, y) => game?.handleJoystick(x, y),
+  onMap: () => game?.openMap(),
+  onDiscipline: () => game?.cycleDiscipline(),
+  onInteract: () => game?.handleTouchInteract(),
+  onOpenProgress: () => game?.openProgress(),
+  onOpenSettings: () => game?.openSettings(),
+  onSetDiscipline: (id) => game?.setDiscipline(id),
+  onSelectWeather: (kind) => game?.selectWeather(kind),
+  onSetTime: (minutes) => game?.setGameTime(minutes),
+  onSettingQuality: (preset) => game?.setSettingQuality(preset),
+  onSettingSensitivity: (value) => game?.setSettingSensitivity(value),
+  onToggleSetting: (key) => game?.toggleSetting(key),
+  onBuyUnlock: (id) => game?.buyUnlock(id),
+  onResetSave: () => game?.resetSave(),
 });
 
 game = new Game(ui);
