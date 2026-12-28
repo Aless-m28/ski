@@ -297,6 +297,10 @@
           </div>
           <button id="btn-touch-interact" class="touch-pill glass hidden" type="button" aria-label="Monter en remontée">MONTER</button>
           <div class="touch-buttons">
+            <button id="btn-touch-camera" class="touch-btn touch-small glass" type="button" aria-label="Changer de caméra">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h3l1.5-2h7L17 8.5h3v10H4z"/><circle cx="12" cy="13" r="3"/></svg>
+              <span>CAMÉRA</span>
+            </button>
             <button id="btn-touch-discipline" class="touch-btn touch-small glass" type="button" aria-label="Changer de discipline">
               <span class="touch-glyph" id="touch-discipline-icon">⛷</span>
               <span id="touch-discipline-label">SPORT</span>
@@ -404,7 +408,7 @@
           <div class="panel-scroll">
             <section class="settings-section">
               <h3>Qualité graphique</h3>
-              <p>Choisissez un preset adapté à votre appareil. Le mode faible réduit la définition, les ombres et les effets.</p>
+              <p>Chaque preset s'applique tout de suite : relief, ombres, post-traitement, neige et définition.</p>
               <div class="segmented segmented-wrap" id="settings-quality">
                 <button class="seg-btn" type="button" data-quality="auto">Auto</button>
                 <button class="seg-btn" type="button" data-quality="low">Faible</button>
@@ -464,6 +468,7 @@
             <h3 class="panel-h3">Exploration par massif</h3>
             <div id="progress-exploration" class="explore-list"></div>
             <h3 class="panel-h3">Activités &amp; défis</h3>
+            <p class="lb-note" id="progress-lb-note">Aucun classement en ligne : seuls vos records personnels, enregistrés sur cet appareil, sont affichés. Chaque défi se lance aussi directement depuis la carte (M).</p>
             <div id="progress-activities" class="act-list"></div>
             <p class="playtime-note" id="progress-playtime"></p>
             <h3 class="panel-h3">Séries d’objectifs par discipline</h3>

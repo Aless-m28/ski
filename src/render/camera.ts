@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clamp, heightAt, smoothstep } from '../game/terrain';
 import type { SkierState } from '../game/physics';
+import type { SpecialKind } from '../game/sports';
 
 export interface CameraMode {
   name: string;
@@ -53,6 +54,16 @@ export const CAMERA_MODES: readonly CameraMode[] = [
 
 type CameraContext = 'menu' | 'play';
 
+/** Cadrages dédiés aux disciplines spéciales (équipement et zone lisibles à l'écran). */
+const SPORT_PROFILES: Record<SpecialKind, Partial<CameraMode>> = {
+  wingsuit: { back: 9.5, height: 2.8, lookAhead: 7.5, lookLift: 0.4, fov: 70 },
+  paraglider: { back: 16.5, height: 4.8, lookAhead: 6.0, lookLift: 2.6, fov: 64 },
+  snowmobile: { back: 8.2, height: 3.0, lookAhead: 5.5, lookLift: 1.1, fov: 66 },
+  mountainbike: { back: 6.4, height: 2.3, lookAhead: 5.0, lookLift: 1.0, fov: 67 },
+  iceskate: { back: 8.2, height: 3.2, lookAhead: 5.5, lookLift: 0.9, fov: 64 },
+  alpinism: { back: 7.8, height: 2.25, lookAhead: 0.8, lookLift: 2.2, fov: 64 },
+};
+
 function shortestAngle(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
 }
@@ -65,6 +76,7 @@ export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
   private context: CameraContext = 'menu';
   private modeIndex = 0;
+  private sport: SpecialKind | null = null;
   private yawVis = 0;
   private posYVis = 0;
   private fovVis = 52;
@@ -93,6 +105,12 @@ export class CameraRig {
 
   getModeIndex(): number {
     return this.modeIndex;
+  }
+
+  /** Active un cadrage dédié (parapente, escalade…) ou revient à la vue de ski. */
+  setSport(kind: SpecialKind | null): void {
+    this.sport = kind;
+    if (kind) this.modeIndex = 1;
   }
 
   setAspect(aspect: number): void {
@@ -208,24 +226,27 @@ export class CameraRig {
   private tmpFov = 52;
 
   private computeDesired(state: SkierState, dt: number): THREE.Vector3 {
-    const mode = this.mode;
-    const speedNorm = clamp(state.speed / 32, 0, 1);
+    const base = this.mode;
+    const mode: CameraMode = this.sport ? { ...base, ...SPORT_PROFILES[this.sport] } : base;
+    const sport = this.sport;
+    const speedNorm = clamp(state.speed / (sport === 'snowmobile' ? 28 : 32), 0, 1);
     const steering = state.status === 'crashed' ? 0 : 1;
     const yawTarget = state.yaw;
     this.yawVis += shortestAngle(yawTarget - this.yawVis) * (1 - Math.exp(-mode.yawRate * Math.max(dt, 0.0001) * steering));
     const sy = Math.sin(this.yawVis);
     const cy = Math.cos(this.yawVis);
 
-    const back = mode.back + speedNorm * (this.modeIndex === 1 ? 0.55 : 0.25);
+    const back = mode.back + speedNorm * (sport ? 0.35 : this.modeIndex === 1 ? 0.55 : 0.25);
     const height = mode.height + speedNorm * 0.25 + (state.status === 'crashed' ? 0.8 : 0);
     const pos = this.tmpDesiredPos.set(state.x - sy * back, state.y + height, state.z - cy * back);
 
     const ahead = state.status === 'crashed' ? mode.lookAhead * 0.45 : mode.lookAhead;
     this.tmpDesiredTarget.set(state.x + sy * ahead, state.y + mode.lookLift, state.z + cy * ahead);
 
+    const fovBoost = sport === 'wingsuit' ? 9 : mode.fovBoost;
     const fov = state.status === 'ready'
       ? mode.fov
-      : mode.fov + speedNorm * mode.fovBoost + clamp(state.tuck, 0, 1) * 1.4;
+      : mode.fov + speedNorm * fovBoost + clamp(state.tuck, 0, 1) * 1.4;
     this.tmpFov = fov;
     return pos;
   }

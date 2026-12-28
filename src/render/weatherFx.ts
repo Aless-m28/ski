@@ -14,10 +14,13 @@ export class WeatherFx {
   private readonly origin = new THREE.Vector3();
   private active = 0;
   private wind = 0.4;
+  private rate = 0;
   private time = 0;
+  private lowPower: boolean;
   private readonly box = { x: 54, y: 34, z: 54 };
 
-  constructor(private readonly lowPower: boolean) {
+  constructor(lowPower: boolean) {
+    this.lowPower = lowPower;
     this.positions = new Float32Array(MAX_FLAKES * 3);
     let seed = 0x51f15e;
     const rand = (): number => {
@@ -70,13 +73,21 @@ export class WeatherFx {
 
   /** Taux de neige 0..1 et force du vent 0..1. */
   setRate(rate: number, wind: number): void {
+    this.rate = rate;
+    this.wind = wind;
     const max = this.lowPower ? Math.floor(MAX_FLAKES * 0.42) : MAX_FLAKES;
     this.active = Math.round(Math.max(0, Math.min(1, rate)) * max);
-    this.wind = wind;
     this.geometry.setDrawRange(0, this.active);
     this.points.visible = this.active > 0;
     this.material.opacity = this.active > 0 ? 0.48 + Math.min(1, rate) * 0.4 : 0;
     this.material.size = this.lowPower ? 0.34 + rate * 0.1 : 0.3 + rate * 0.1;
+  }
+
+  /** Change à chaud la densité de flocons (preset faible : 42 %). */
+  setQuality(lowPower: boolean): void {
+    if (this.lowPower === lowPower) return;
+    this.lowPower = lowPower;
+    this.setRate(this.rate, this.wind);
   }
 
   update(dt: number, cameraPosition: THREE.Vector3): void {

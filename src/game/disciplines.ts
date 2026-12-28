@@ -100,7 +100,7 @@ export const DISCIPLINES: Record<DisciplineId, DisciplineSpec> = {
       offTrailDragMul: 0.8,
       rollFrictionMul: 1.04,
       jumpMul: 0.94,
-      airSteerMul: 1.12,
+      airSteerMul: 1.24,
       maxSpeedMul: 0.97,
       slipThreshold: 1.0,
       canJump: true,

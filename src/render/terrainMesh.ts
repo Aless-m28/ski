@@ -1,5 +1,6 @@
 /** Relief jouable (piste damée + hors-piste sculpté) et chaînes de montagnes lointaines. */
 import * as THREE from 'three';
+import { LAKE, snowparkBlendAt, snowparkHeightAt } from '../game/activities';
 import {
   WORLD,
   clamp,
@@ -17,6 +18,17 @@ export interface TerrainRender {
   update(time: number): void;
 }
 
+/** Hauteur du relief rendu : le bassin du lac est creusé sous la glace (la physique du lac utilise iceHeightAt). */
+function renderHeightAt(x: number, z: number): number {
+  let h = heightAt(x, z);
+  const d = Math.hypot(x - LAKE.cx, z - LAKE.cz);
+  const dip = 1 - smoothstep(LAKE.radius - 1.0, LAKE.radius + 4.0, d);
+  h -= dip * 2.4;
+  const pb = snowparkBlendAt(x, z);
+  if (pb > 0) h += (snowparkHeightAt(x, z) - 0.95 - h) * pb;
+  return h;
+}
+
 /**
  * Construit le maillage du massif jouable. La couleur et la piste sont calculées
  * dans le shader (ruban damé net, cordure, roche, scintillements) à partir de la
@@ -26,8 +38,8 @@ export function createPlayableTerrain(bumpTexture: THREE.DataTexture, lowPower: 
   const width = WORLD.maxX - WORLD.minX;
   const depth = WORLD.maxZ - WORLD.minZ;
   const centerZ = (WORLD.maxZ + WORLD.minZ) / 2;
-  const segX = lowPower ? 184 : 288;
-  const segZ = lowPower ? 256 : 408;
+  const segX = lowPower ? 148 : 228;
+  const segZ = lowPower ? 208 : 324;
 
   const geometry = new THREE.PlaneGeometry(width, depth, segX, segZ);
   geometry.rotateX(-Math.PI / 2);
@@ -40,7 +52,7 @@ export function createPlayableTerrain(bumpTexture: THREE.DataTexture, lowPower: 
     const z = pos.getZ(i) + centerZ;
     pos.setX(i, x);
     pos.setZ(i, z);
-    pos.setY(i, heightAt(x, z));
+    pos.setY(i, renderHeightAt(x, z));
     // UV en mètres / 9 : la texture de relief se répète tous les 9 mètres.
     uv.setXY(i, x / 9, z / 9);
   }

@@ -206,6 +206,17 @@ export class SkiPhysics {
   private conditions: PhysicsConditions = { ...DEFAULT_CONDITIONS };
   private finishEnabled = true;
   private trailProbe: ((x: number, z: number) => boolean) | null = null;
+  private groundOverride: ((x: number, z: number) => number) | null = null;
+
+  /** Remplace la hauteur du terrain (halfpipe, kickers du snowpark). `null` = terrain naturel. */
+  setGroundOverride(fn: ((x: number, z: number) => number) | null): void {
+    this.groundOverride = fn;
+  }
+
+  /** Hauteur du sol physique courant (terrain ou module). */
+  groundAt(x: number, z: number): number {
+    return this.groundOverride ? this.groundOverride(x, z) : this.world.heightAt(x, z);
+  }
 
   constructor(world: SkiWorld = VALMONT_WORLD) {
     this.world = world;
@@ -254,7 +265,7 @@ export class SkiPhysics {
     state.crashSide = side >= 0 ? 1 : -1;
     state.slipTimer = 0;
     state.vy = 0;
-    state.y = this.world.heightAt(state.x, state.z);
+    state.y = this.groundAt(state.x, state.z);
     state.airTime = 0;
     return { type: 'crash', cause };
   }
@@ -274,7 +285,7 @@ export class SkiPhysics {
     // ── Départ : le skieur reste retenu tant qu'il ne pousse pas ─────────────
     if (state.status === 'ready') {
       state.speed = 0;
-      state.y = world.heightAt(state.x, state.z);
+      state.y = this.groundAt(state.x, state.z);
       state.tuck = damp(state.tuck, 0, 8, dt);
       const wantsStart = forward > 0.15 || brake > 0.15 || Math.abs(steer) > 0.25 || jump;
       if (!wantsStart) return events;
@@ -293,7 +304,7 @@ export class SkiPhysics {
       state.crashTime += dt;
       state.x += state.vx * dt;
       state.z += state.vz * dt;
-      const ground = world.heightAt(state.x, state.z);
+      const ground = this.groundAt(state.x, state.z);
       state.y = ground;
       const decay = Math.exp(-4.6 * dt);
       state.vx *= decay;
@@ -316,7 +327,7 @@ export class SkiPhysics {
         state.vz = 0;
         state.vy = 0;
         state.speed = 0;
-        state.y = world.heightAt(state.x, state.z);
+        state.y = this.groundAt(state.x, state.z);
         state.yaw = world.trailYaw(clamp(state.z, world.playerStartZ, world.finishZ));
         state.slipTimer = 0;
         events.push({ type: 'recover' });
@@ -357,12 +368,12 @@ export class SkiPhysics {
       state.maxSpeed = Math.max(state.maxSpeed, state.speed * 3.6);
       state.offTrail = this.isOffTrail(state.x, state.z);
 
-      const ground = world.heightAt(state.x, state.z);
+      const ground = this.groundAt(state.x, state.z);
       if (state.y <= ground && state.vy <= 0) {
         // Impact vertical relatif à la pente (et non au sol horizontal).
         const eg = 0.5;
-        const lgx = (world.heightAt(state.x + eg, state.z) - world.heightAt(state.x - eg, state.z)) / (2 * eg);
-        const lgz = (world.heightAt(state.x, state.z + eg) - world.heightAt(state.x, state.z - eg)) / (2 * eg);
+        const lgx = (this.groundAt(state.x + eg, state.z) - this.groundAt(state.x - eg, state.z)) / (2 * eg);
+        const lgz = (this.groundAt(state.x, state.z + eg) - this.groundAt(state.x, state.z - eg)) / (2 * eg);
         const groundRate = lgx * state.vx + lgz * state.vz;
         const impact = Math.max(0, -(state.vy - groundRate));
         const speed = Math.hypot(state.vx, state.vz);
@@ -375,7 +386,8 @@ export class SkiPhysics {
         state.lastImpact = impact;
         state.speed = speed;
 
-        const badLanding = (speed > 5.5 && slipAngle > Math.max(1.0, disc.slipThreshold + 0.08)) || impact > 15.5;
+        const trickGrace = turns >= 1 ? 0.4 : 0;
+        const badLanding = (speed > 5.5 && slipAngle > Math.max(1.0, disc.slipThreshold + 0.08) + trickGrace) || impact > 15.5;
         if (badLanding) {
           const side = Math.sign(state.vx * Math.cos(state.yaw) - state.vz * Math.sin(state.yaw)) || state.crashSide;
           events.push(this.enterCrash(state, side, 'landing'));
@@ -411,8 +423,8 @@ export class SkiPhysics {
 
     // Gravité projetée sur le plan tangent.
     const eps = 0.5;
-    const gx = (world.heightAt(state.x + eps, state.z) - world.heightAt(state.x - eps, state.z)) / (2 * eps);
-    const gz = (world.heightAt(state.x, state.z + eps) - world.heightAt(state.x, state.z - eps)) / (2 * eps);
+    const gx = (this.groundAt(state.x + eps, state.z) - this.groundAt(state.x - eps, state.z)) / (2 * eps);
+    const gz = (this.groundAt(state.x, state.z + eps) - this.groundAt(state.x, state.z - eps)) / (2 * eps);
     const metric = 1 + gx * gx + gz * gz;
     state.vx += (-GRAVITY * gx / metric) * dt;
     state.vz += (-GRAVITY * gz / metric) * dt;
@@ -470,10 +482,38 @@ export class SkiPhysics {
 
     state.x += state.vx * dt;
     state.z += state.vz * dt;
-    state.y = world.heightAt(state.x, state.z);
+    state.y = this.groundAt(state.x, state.z);
     state.speed = Math.hypot(state.vx, state.vz);
     state.maxSpeed = Math.max(state.maxSpeed, state.speed * 3.6);
     state.offTrail = this.isOffTrail(state.x, state.z);
+
+    // ── Tremplin du snowpark : la pente se relève puis s'interrompt (lèvre) → décollage auto ──
+    if (this.groundOverride && disc.canJump && state.speed > 7 && state.status === 'skiing') {
+      const sp = Math.max(1, state.speed);
+      const ux = state.vx / sp;
+      const uz = state.vz / sp;
+      const g0 = state.y;
+      const back = 0.07;
+      const gBack = this.groundAt(state.x - ux * sp * back, state.z - uz * sp * back);
+      const slopeBack = (g0 - gBack) / (sp * back);
+      const tn = 0.055;
+      const tf = 0.22;
+      const gNear = this.groundAt(state.x + ux * sp * tn, state.z + uz * sp * tn);
+      const gFar = this.groundAt(state.x + ux * sp * tf, state.z + uz * sp * tf);
+      const slopeNear = (gNear - g0) / (sp * tn);
+      const slopeFar = (gFar - g0) / (sp * tf);
+      if (slopeBack > 0.17 && slopeNear < slopeBack * 0.45 && slopeFar < 0.05) {
+        const pop = clamp(slopeBack * sp * 0.3 + (disc.canTrick ? 3.1 : 2.0), 5.4, 6.6);
+        state.vy = pop;
+        state.y = g0 + 0.04;
+        state.status = 'airborne';
+        state.airTime = 0;
+        state.airSpin = 0;
+        state.trickTurns = 0;
+        events.push({ type: 'jump' });
+        return this.checkFinish(state, events);
+      }
+    }
 
     const slipAngle = Math.atan2(Math.abs(vr), Math.max(0.01, Math.abs(vf)));
     state.slip = clamp(slipAngle / 0.95, 0, 1);

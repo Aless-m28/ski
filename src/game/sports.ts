@@ -2,9 +2,9 @@
  * Physique des disciplines spéciales (logique pure, sans Three.js) :
  * wingsuit, parapente, motoneige, VTT, patinage sur lac gelé, alpinisme/escalade.
  */
-import { clamp, heightAt } from './terrain';
+import { WORLD, clamp, heightAt } from './terrain';
 import type { DisciplineId } from './disciplines';
-import { LAKE, iceHeightAt, type Gate, type SportZone } from './activities';
+import { LAKE, iceHeightAt, type ClimbHold, type Gate, type SportZone } from './activities';
 
 export type SpecialKind = 'wingsuit' | 'paraglider' | 'snowmobile' | 'mountainbike' | 'iceskate' | 'alpinism';
 export type SportStatus = 'ready' | 'active' | 'crashed' | 'landed' | 'finished';
@@ -132,8 +132,24 @@ export function resetSportState(st: SportState, zone: SportZone): void {
   }
 }
 
-function groundGlide(st: SportState, _zone: SportZone, input: SportInput, dt: number, gates: readonly Gate[] | null, events: SportEvent[]): void {
-  void _zone;
+function nearestOnPolyline(x: number, z: number, pts: readonly { x: number; z: number }[]): { x: number; z: number; d: number } {
+  let best = { x: pts[0].x, z: pts[0].z, d: Infinity };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len2 = dx * dx + dz * dz || 1;
+    const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0, 1);
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const d = Math.hypot(x - px, z - pz);
+    if (d < best.d) best = { x: px, z: pz, d };
+  }
+  return best;
+}
+
+function groundGlide(st: SportState, zone: SportZone, input: SportInput, dt: number, gates: readonly Gate[] | null, events: SportEvent[]): void {
   const kind = st.kind;
   const steer = clamp(input.steer, -1, 1);
   const forward = clamp(input.forward, 0, 1);
@@ -253,7 +269,44 @@ function groundGlide(st: SportState, _zone: SportZone, input: SportInput, dt: nu
       }
     }
     st.y = iceHeightAt(st.x, st.z);
+  } else if (kind === 'snowmobile') {
+    // Circuit fermé : on reste dans l'emprise balisée de la zone.
+    const dx = st.x - zone.center.x;
+    const dz = st.z - zone.center.z;
+    const d = Math.hypot(dx, dz);
+    const lim = zone.radius + 12;
+    if (d > lim) {
+      const nx = dx / d;
+      const nz = dz / d;
+      st.x = zone.center.x + nx * lim;
+      st.z = zone.center.z + nz * lim;
+      const outward = st.vx * nx + st.vz * nz;
+      if (outward > 0) {
+        st.vx -= nx * outward;
+        st.vz -= nz * outward;
+      }
+      st.vx *= 0.9;
+      st.vz *= 0.9;
+    }
+    st.y = heightAt(st.x, st.z);
   } else {
+    // Sentier VTT : corridor boisé de part et d'autre du tracé.
+    const pts = [zone.start, ...(zone.gates ?? [])];
+    const near = nearestOnPolyline(st.x, st.z, pts);
+    const lim = 30;
+    if (near.d > lim) {
+      const nx = (st.x - near.x) / near.d;
+      const nz = (st.z - near.z) / near.d;
+      st.x = near.x + nx * lim;
+      st.z = near.z + nz * lim;
+      const outward = st.vx * nx + st.vz * nz;
+      if (outward > 0) {
+        st.vx -= nx * outward;
+        st.vz -= nz * outward;
+      }
+      st.vx *= 0.92;
+      st.vz *= 0.92;
+    }
     st.y = heightAt(st.x, st.z);
   }
 
@@ -372,6 +425,26 @@ function airStep(st: SportState, zone: SportZone, input: SportInput, dt: number,
     }
   }
 
+  // Sortie de la zone de vol : plafond, bords du domaine → chute.
+  const startY = zone.start.y ?? heightAt(zone.start.x, zone.start.z);
+  if (
+    st.y > startY + (wingsuit ? 260 : 230) ||
+    st.x < WORLD.minX + 18 ||
+    st.x > WORLD.maxX - 18 ||
+    st.z < WORLD.minZ + 18 ||
+    st.z > Math.max(WORLD.maxZ, 950) - 18
+  ) {
+    st.status = 'crashed';
+    st.crashTime = 0;
+    st.vx = 0;
+    st.vz = 0;
+    st.vy = 0;
+    st.speed = 0;
+    st.landAccuracy = 0;
+    events.push({ type: 'crash' });
+    return;
+  }
+
   // Contact avec le sol, ou entrée dans la fenêtre d'atterrissage de la zone.
   const g2 = heightAt(st.x, st.z);
   const land = zone.landing;
@@ -466,7 +539,7 @@ function climbStep(st: SportState, zone: SportZone, input: SportInput, dt: numbe
       st.status = 'finished';
       st.x = holds[n - 1].x;
       st.z = holds[n - 1].z;
-      st.y = baseY + (zone.climbHeight ?? 46);
+      st.y = baseY + (zone.climbHeight ?? 46) - 1.35;
       events.push({ type: 'finish' });
       return;
     }
@@ -474,12 +547,15 @@ function climbStep(st: SportState, zone: SportZone, input: SportInput, dt: numbe
 
   const idx = clamp(st.climbIndex, 0, n - 1);
   const h = holds[idx];
-  const prev = holds[Math.max(0, idx - 1)];
+  const prevIdx = Math.max(0, idx - 1);
+  const prev = holds[prevIdx];
   const k = st.climbProgress;
+  const footOf = (hh: ClimbHold, pIdx: number): number => baseY + Math.max(0, hh.y - 1.35) * (pIdx === 0 ? Math.max(1, k) : 1);
   st.x = prev.x + (h.x - prev.x) * k;
   st.z = prev.z + (h.z - prev.z) * k;
-  st.y = baseY + (h.y - (holds[0]?.y ?? 1.2)) * k + (prev.y - (holds[0]?.y ?? 1.2)) * (1 - k);
-  st.y = Math.max(baseY, st.y);
+  const prevFoot = baseY + Math.max(0, prev.y - 1.35);
+  const foot = footOf(h, idx);
+  st.y = Math.max(baseY, prevFoot + (foot - prevFoot) * k);
   st.speed = forward > 0.15 && matched ? 1.2 : 0;
   st.climbSide = need;
   st.pitch = steer;

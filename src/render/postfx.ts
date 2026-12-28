@@ -56,6 +56,7 @@ const GRADE_FRAGMENT = /* glsl */ `
 export interface PostFX {
   composer: EffectComposer;
   setSize(width: number, height: number, dpr: number): void;
+  setTier(tier: 'low' | 'medium' | 'high'): void;
   render(dt: number): void;
 }
 
@@ -94,6 +95,17 @@ export function createPostFX(
   });
   composer.addPass(grade);
   composer.addPass(new OutputPass());
+  if (lowPower) {
+    bloom.enabled = false;
+    bloom.strength = 0;
+  }
+
+  const setTier = (tier: 'low' | 'medium' | 'high'): void => {
+    bloom.enabled = tier !== 'low';
+    bloom.strength = tier === 'high' ? 0.22 : tier === 'medium' ? 0.17 : 0;
+    grade.uniforms.uVignette.value = tier === 'high' ? 0.36 : tier === 'medium' ? 0.32 : 0.24;
+    grade.uniforms.uGrain.value = tier === 'high' ? 0.016 : tier === 'medium' ? 0.013 : 0.008;
+  };
 
   return {
     composer,
@@ -102,6 +114,7 @@ export function createPostFX(
       composer.setSize(width, height);
       bloom.setSize(width * dpr, height * dpr);
     },
+    setTier,
     render(dt: number) {
       grade.uniforms.uTime.value += dt;
       composer.render(dt);

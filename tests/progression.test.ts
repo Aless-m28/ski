@@ -390,16 +390,15 @@ describe('Progression et sauvegarde', () => {
       expect(medalFor(def, { time: worse, score: worse, completed: true })).toBeNull();
       expect(medalFor(def, { time: t.gold, score: t.gold, completed: true })).toBe('gold');
       const lb = localLeaderboard(def, { time: t.gold, score: t.gold, completed: true });
-      expect(lb.entries.filter((e) => e.isPlayer)).toHaveLength(1);
-      expect(lb.rank).toBeGreaterThanOrEqual(1);
-      expect(lb.rank).toBeLessThanOrEqual(6);
-      for (let i = 1; i < lb.entries.length; i++) {
-        const ok = def.lowerIsBetter ? lb.entries[i - 1].value <= lb.entries[i].value : lb.entries[i - 1].value >= lb.entries[i].value;
-        expect(ok).toBe(true);
-      }
+      expect(lb.entries).toHaveLength(1);
+      expect(lb.entries[0].isPlayer).toBe(true);
+      expect(lb.entries[0].name).toBe('Vous');
+      expect(lb.rank).toBe(1);
+      expect(lb.note).toContain('Aucun classement en ligne');
       const lbNone = localLeaderboard(def, null);
       expect(lbNone.rank).toBeNull();
-      expect(lbNone.entries).toHaveLength(5);
+      expect(lbNone.entries).toHaveLength(0);
+      expect(lbNone.note).toContain('Aucun classement en ligne');
     }
     const stats = { completed: 1, total: 2, bestMedal: 'bronze' as const };
     expect(seriesDone({ id: 's', discipline: 'alpine', tier: 1, title: '', description: '', need: 'complete-one', rewardXp: 0, rewardCredits: 0 }, stats)).toBe(true);

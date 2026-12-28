@@ -15,7 +15,7 @@ import {
   type Lift,
   type Trail,
 } from '../game/domain';
-import { ZONES, type SportZone } from '../game/activities';
+import { ZONES, activitiesForZone, type ActivityDef, type SportZone } from '../game/activities';
 import type { DisciplineId } from '../game/disciplines';
 import { DISCIPLINES } from '../game/disciplines';
 
@@ -31,6 +31,7 @@ export interface TeleportTarget {
 
 export interface MapCallbacks {
   onTeleport: (target: TeleportTarget) => void;
+  onStartActivity: (activityId: string) => void;
   onSetGps: (poi: DomainPoi) => void;
   onClearGps: () => void;
   onClose: () => void;
@@ -120,6 +121,7 @@ export class MapView {
   private gps: GpsDestination | null = null;
   private selected: DomainPoi | null = null;
   private selectedZone: SportZone | null = null;
+  private selectedActivityId: string | null = null;
   private selectedTrail: { progress: number; x: number; z: number; yaw: number } | null = null;
   private discoveredZones: Set<string> | null = null;
 
@@ -392,9 +394,17 @@ export class MapView {
     this.info.addEventListener('click', (e) => {
       const target = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!target) return;
-      if (target.id === 'map-btn-teleport') this.teleportSelected();
+      if (target.id === 'map-btn-launch') this.launchSelectedActivity();
+      else if (target.id === 'map-btn-teleport') this.teleportSelected();
       else if (target.id === 'map-btn-gps' && this.selected) {
         this.callbacks.onSetGps(this.selected);
+      }
+    });
+    this.info.addEventListener('change', (e) => {
+      const target = e.target as HTMLSelectElement;
+      if (target && target.id === 'map-activity-select' && target.value) {
+        this.selectedActivityId = target.value;
+        this.renderInfo();
       }
     });
 
@@ -1564,6 +1574,7 @@ export class MapView {
   private selectPoi(poi: DomainPoi, trailHit: { progress: number; x: number; z: number; yaw: number } | null): void {
     this.selected = poi;
     this.selectedZone = null;
+    this.selectedActivityId = null;
     this.selectedTrail = null;
     if (poi.kind === 'trail') {
       if (trailHit) this.selectedTrail = trailHit;
@@ -1580,19 +1591,49 @@ export class MapView {
     this.selected = null;
     this.selectedTrail = null;
     this.selectedZone = zone;
+    this.selectedActivityId = activitiesForZone(zone.id)[0]?.id ?? null;
     this.renderInfo();
     this.draw();
+  }
+
+  private zoneActivities(zone: SportZone): ActivityDef[] {
+    return activitiesForZone(zone.id);
+  }
+
+  private currentZoneActivity(zone: SportZone): ActivityDef | null {
+    const defs = this.zoneActivities(zone);
+    return defs.find((d) => d.id === this.selectedActivityId) ?? defs[0] ?? null;
+  }
+
+  private launchSelectedActivity(): void {
+    if (!this.selectedZone) return;
+    const def = this.currentZoneActivity(this.selectedZone);
+    if (def) this.callbacks.onStartActivity(def.id);
   }
 
   private renderInfo(): void {
     if (this.selectedZone) {
       const z = this.selectedZone;
       const discovered = this.isZoneDiscovered(z);
+      const defs = this.zoneActivities(z);
+      const def = this.currentZoneActivity(z);
+      const picker = defs.length > 1
+        ? `<label class="map-activity-pick"><span>Activité de la zone</span><select id="map-activity-select">${defs.map((d) => `<option value="${d.id}"${d.id === def?.id ? ' selected' : ''}>${d.icon} ${escapeHtml(d.name)}</option>`).join('')}</select></label>`
+        : '';
+      const launch = def
+        ? `<button id="map-btn-launch" class="btn btn-primary btn-mini map-launch-btn" type="button">Lancer l'activité</button>`
+        : '';
+      const hint = def
+        ? `<p class="map-launch-hint"><b>${def.icon} ${escapeHtml(def.name)}</b> — ${escapeHtml(def.objective)}</p>`
+        : '<p class="map-launch-hint">Zone libre : téléportez-vous pour explorer sans chrono.</p>';
       this.info.innerHTML = `<b><i style="background:${z.color}"></i>${escapeHtml(z.name)}</b>
         <p class="map-info-sub">Zone ${escapeHtml(disciplineLabel(z.discipline))} · ${escapeHtml(z.short)}${discovered ? '' : ' · non découverte'}</p>
         <p>${escapeHtml(z.description)}</p>
-        <div class="map-info-actions single">
-          <button id="map-btn-teleport" class="btn btn-primary btn-mini" type="button">Se téléporter</button>
+        ${picker}
+        ${hint}
+        <div class="map-info-actions">
+          ${launch}
+          <button id="map-btn-teleport" class="btn btn-glass btn-mini" type="button">Se téléporter</button>
         </div>`;
       return;
     }

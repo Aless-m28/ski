@@ -126,6 +126,7 @@ export class SkierRig {
   private equipment: EquipmentKind = 'skis';
   private sportMode: SpecialKind | null = null;
   private climbPhase = 0;
+  private skatePhase = 0;
 
   // Lissage des poses.
   private crouch = 0.12;
@@ -522,52 +523,91 @@ export class SkierRig {
     this.wingsuitGroup.visible = false;
     this.lean.add(this.wingsuitGroup);
 
-    // Parapente : voile cintrée, suspentes et sellette.
+    // Parapente : voile cintrée continue (cellules gonflées et rubans alternés), suspentes et sellette.
     {
-      const R = 5.7;
-      const cells = 9;
-      const chord = 2.25;
-      this.canopy.position.set(0, 0, -0.15);
+      const R = 5.75;
+      const cells = 18;
+      const arc = 1.02;
+      const chord = 2.55;
+      matCanopy.side = THREE.DoubleSide;
+      matCanopy.roughness = 0.62;
+      matCanopyAccent.side = THREE.DoubleSide;
+      matCanopyAccent.roughness = 0.62;
+      this.canopy.position.set(0, 0, 0);
       for (let i = 0; i < cells; i++) {
-        const a = -0.9 + (i / (cells - 1)) * 1.8;
-        const cell = rounded(0.74, 0.15, chord - Math.abs(a) * 0.35, 0.07, i % 2 === 0 ? matCanopy : matCanopyAccent, 2);
-        cell.position.set(Math.sin(a) * R, Math.cos(a) * R - R, 0);
-        cell.rotation.z = -a;
+        const a0 = -arc + (i / cells) * arc * 2 + 0.008;
+        const a1 = -arc + ((i + 1) / cells) * arc * 2 - 0.008;
+        const pos: number[] = [];
+        const idx: number[] = [];
+        const nChord = 4;
+        for (let s = 0; s < 2; s++) {
+          const a = s === 0 ? a0 : a1;
+          const rel = Math.abs(a) / arc;
+          const ch = chord * (1 - 0.2 * Math.pow(rel, 1.8));
+          for (let j = 0; j <= nChord; j++) {
+            const t = j / nChord;
+            const billow = Math.sin(t * Math.PI) * (0.1 + 0.05 * Math.sin((i / cells) * Math.PI)) + (s === 0 || s === 1 ? -0.012 : 0);
+            pos.push(Math.sin(a) * R, Math.cos(a) * R - R + billow, (t - 0.5) * ch);
+          }
+        }
+        for (let j = 0; j < nChord; j++) {
+          const a = j;
+          const b = j + 1;
+          const c = nChord + 1 + j;
+          const d = c + 1;
+          idx.push(a, b, c, b, d, c);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setIndex(idx);
+        geo.computeVertexNormals();
+        const band = Math.floor(i / 2) % 3;
+        const cell = new THREE.Mesh(geo, band === 1 ? matCanopyAccent : matCanopy);
         cell.castShadow = false;
         this.canopy.add(cell);
       }
+      // Bords de fuite et embouts relevés.
       for (const side of [-1, 1] as const) {
-        const tip = rounded(0.34, 0.34, chord * 0.62, 0.14, matCanopy, 2);
-        tip.position.set(side * 4.62, -1.25, 0);
-        tip.rotation.z = side * 1.12;
+        const tip = rounded(0.26, 0.5, chord * 0.5, 0.1, matCanopyAccent, 2);
+        tip.position.set(side * Math.sin(arc) * R, Math.cos(arc) * R - R - 0.12, 0);
+        tip.rotation.z = side * (Math.PI / 2 - arc + 0.15);
         tip.castShadow = false;
         this.canopy.add(tip);
       }
       this.paragliderGroup.add(this.canopy);
-      const anchor = new THREE.Vector3(0, -3.46, 0.06);
+      // Sellette à hauteur de bassin (groupe à 4,5 m : bord d'attaque au-dessus du pilote).
+      const anchor = new THREE.Vector3(0, -3.5, 0.06);
       const attach: Array<[number, number, number]> = [
-        [-3.9, -0.95, 0.95],
-        [-2.2, -0.36, 1.05],
-        [0, -0.05, 1.1],
-        [2.2, -0.36, 1.05],
-        [3.9, -0.95, 0.95],
-        [-3.9, -0.95, -0.95],
-        [-2.2, -0.36, -1.05],
-        [0, -0.05, -1.1],
-        [2.2, -0.36, -1.05],
-        [3.9, -0.95, -0.95],
+        [-3.8, -1.35, 0.95],
+        [-2.2, -0.55, 1.08],
+        [0, -0.18, 1.15],
+        [2.2, -0.55, 1.08],
+        [3.8, -1.35, 0.95],
+        [-3.8, -1.35, -0.95],
+        [-2.2, -0.55, -1.08],
+        [0, -0.18, -1.15],
+        [2.2, -0.55, -1.08],
+        [3.8, -1.35, -0.95],
       ];
       for (const [x, y, z] of attach) {
-        const line = lineBetween(this.paragliderGroup, anchor, new THREE.Vector3(x, y, z), 0.022, matGearDark);
+        const line = lineBetween(this.paragliderGroup, anchor, new THREE.Vector3(x, y, z), 0.02, matGearDark);
         line.castShadow = false;
       }
-      const seat = rounded(0.52, 0.1, 0.42, 0.045, matGearDark, 2);
-      seat.position.copy(anchor).add(new THREE.Vector3(0, -0.08, 0.02));
-      this.paragliderGroup.add(seat);
+      // Suspentes de frein qui descendent vers les mains du pilote.
       for (const side of [-1, 1] as const) {
-        lineBetween(this.paragliderGroup, anchor.clone().add(new THREE.Vector3(side * 0.16, 0, 0)), new THREE.Vector3(side * 0.42, anchor.y + 0.34, 0.2), 0.02, matGearAccent).castShadow = false;
+        lineBetween(this.paragliderGroup, new THREE.Vector3(side * 0.42, -2.55, 0.34), new THREE.Vector3(side * 4.25, -1.9, -0.7), 0.018, matGearAccent).castShadow = false;
       }
-      this.paragliderGroup.position.set(0, 5.05, 0);
+      const seat = rounded(0.54, 0.12, 0.46, 0.05, matGearDark, 2);
+      seat.position.copy(anchor).add(new THREE.Vector3(0, -0.06, 0.03));
+      this.paragliderGroup.add(seat);
+      const backRest = rounded(0.5, 0.46, 0.1, 0.04, matGearAccent, 2);
+      backRest.position.copy(anchor).add(new THREE.Vector3(0, 0.16, -0.2));
+      backRest.rotation.x = -0.16;
+      this.paragliderGroup.add(backRest);
+      for (const side of [-1, 1] as const) {
+        lineBetween(this.paragliderGroup, anchor.clone().add(new THREE.Vector3(side * 0.16, 0, 0)), new THREE.Vector3(side * 0.46, anchor.y + 0.36, 0.22), 0.022, matGearAccent).castShadow = false;
+      }
+      this.paragliderGroup.position.set(0, 4.5, 0);
       this.paragliderGroup.visible = false;
       this.root.add(this.paragliderGroup);
     }
@@ -964,12 +1004,12 @@ export class SkierRig {
       handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * 0.5, 0.1 - Math.abs(this.visSteer) * 0.05, 0.08));
       elbowHintOverride = (side) => new THREE.Vector3(side * 0.25, 0.8, -0.5);
     } else if (mode === 'paraglider' && sportActive) {
-      pelvisX = this.visSteer * 0.05;
-      pelvisY = 1.05;
-      pelvisZ = 0.02;
-      torsoAngle = 0.14 + 0.1 * brake;
-      leanPitchTarget = 0.16 + 0.1 * speedNorm;
-      headPitchExtra = -0.32;
+      pelvisX = this.visSteer * 0.06;
+      pelvisY = 1.02;
+      pelvisZ = 0.04;
+      torsoAngle = 0.08 + 0.1 * brake;
+      leanPitchTarget = -0.12 + 0.06 * brake;
+      headPitchExtra = -0.18;
       ankleTarget = (side, hip) => hip.clone().add(new THREE.Vector3(side * 0.15, -0.72, 0.27));
       kneeHintOverride = (side) => new THREE.Vector3(side * 0.35, 0.25, 1);
       handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * 0.33, 0.4 + 0.03 * brake, 0.12));
@@ -997,14 +1037,26 @@ export class SkierRig {
       handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * 0.27, -0.32, 0.36));
       elbowHintOverride = (side) => new THREE.Vector3(side * 0.6, -0.15, -0.45);
     } else if (mode === 'iceskate' && activeStatus) {
-      pelvisY = 0.93 - 0.1 * speedNorm;
-      pelvisZ = 0.06 + 0.08 * speedNorm;
-      torsoAngle = 0.24 + 0.1 * speedNorm + 0.1 * brake;
-      leanPitchTarget = 0.04 * speedNorm;
-      ankleTarget = (side) => new THREE.Vector3(side * (0.165 + Math.abs(this.visSteer) * 0.02), 0.37, -0.02 + side * this.visSteer * 0.03);
-      kneeHintOverride = (side) => new THREE.Vector3(side * 0.28, 0.2, 1);
-      handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * (0.34 + 0.1 * brake), -0.16 + 0.1 * brake, 0.2 + side * this.visSteer * 0.06));
-      elbowHintOverride = (side) => new THREE.Vector3(side * 0.8, -0.2, -0.3);
+      if (state.status !== 'ready') this.skatePhase += safeDt * (2.6 + speedNorm * 5.6);
+      const strokeCycle = Math.sin(this.skatePhase);
+      const pushOf = (side: -1 | 1): number => (state.status === 'ready' ? 0 : Math.max(0, side === -1 ? strokeCycle : -strokeCycle));
+      const stride = state.status === 'ready' ? 0 : 1;
+      pelvisY = 0.8 - 0.09 * speedNorm + Math.abs(strokeCycle) * 0.02;
+      pelvisZ = 0.1 + 0.08 * speedNorm;
+      pelvisX = this.visSteer * 0.08;
+      torsoAngle = 0.4 + 0.12 * speedNorm + 0.08 * brake;
+      leanPitchTarget = 0.16 * speedNorm + 0.04;
+      ankleTarget = (side) => {
+        const push = pushOf(side);
+        return new THREE.Vector3(
+          side * (0.17 + Math.abs(this.visSteer) * 0.03 + push * 0.22),
+          0.34 - push * 0.03,
+          -0.06 + side * this.visSteer * 0.05 + strokeCycle * 0.2 * stride - side * push * 0.2 * stride,
+        );
+      };
+      kneeHintOverride = (side) => new THREE.Vector3(side * 0.5, 0.18, 1);
+      handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * (0.26 + 0.1 * brake + pushOf(side) * 0.2 * stride), -0.3 + 0.12 * brake + pushOf(side) * 0.08, 0.26 + side * this.visSteer * 0.06 - side * strokeCycle * 0.26 * stride));
+      elbowHintOverride = (side) => new THREE.Vector3(side * 0.7, -0.25, -0.35);
     } else if (mode === 'alpinism' && activeStatus) {
       const climbing = state.status !== 'ready';
       if (climbing) this.climbPhase += safeDt * 3.1;
@@ -1151,8 +1203,8 @@ export class SkierRig {
 
     if (this.paragliderGroup.visible && sportActive) {
       const t = performance.now() * 0.001;
-      this.canopy.rotation.z = damp(this.canopy.rotation.z, this.visSteer * 0.11 + Math.sin(t * 1.3) * 0.012, 3.5, safeDt);
-      this.canopy.rotation.x = damp(this.canopy.rotation.x, this.brakeVis * 0.1 - 0.03, 3.5, safeDt);
+      this.canopy.rotation.z = damp(this.canopy.rotation.z, this.visSteer * 0.13 + Math.sin(t * 1.3) * 0.012, 3.5, safeDt);
+      this.canopy.rotation.x = damp(this.canopy.rotation.x, this.brakeVis * 0.12 - 0.03, 3.5, safeDt);
       this.canopy.position.y = Math.sin(t * 1.6) * 0.055;
     }
   }

@@ -37,10 +37,15 @@ import { DISCIPLINES, DISCIPLINE_ORDER, nextDiscipline, isSpecialDiscipline, typ
 import {
   ACTIVITY_BY_ID,
   ZONE_BY_ID,
+  ZONES,
   canUseDiscipline,
   combeSlalomGates,
-  localLeaderboard,
+  iceHeightAt,
+  inSnowpark,
+  snowparkHeightAt,
+  zoneDistance,
   zoneForDiscipline,
+  zoneAt,
   type ActivityDef,
   type Gate,
   type Medal,
@@ -112,7 +117,6 @@ interface ActiveActivity {
   gates: readonly Gate[] | null;
   gateKey: string | null;
   speedReached: boolean;
-  bestRank: number | null;
 }
 
 function nextFrame(): Promise<void> {
@@ -154,6 +158,7 @@ export class Game {
   private cameraRig!: CameraRig;
   private sky!: SkyDome;
   private terrain!: TerrainRender;
+  private bumpTexture!: THREE.DataTexture;
   private postfx!: PostFX;
   private sun!: THREE.DirectionalLight;
   private hemi!: THREE.HemisphereLight;
@@ -180,6 +185,7 @@ export class Game {
 
   private special: SportState | null = null;
   private specialZone: SportZone | null = null;
+  private snowparkGround = false;
   private activeActivity: ActiveActivity | null = null;
   private lastActivityId: string | null = null;
   private tCursor: DisciplineId = 'alpine';
@@ -203,7 +209,7 @@ export class Game {
     const loader = (value: number, text: string): void => this.ui.setLoader(value, text);
 
     loader(0.05, 'Chargement des polices…');
-    await Promise.race([document.fonts.ready, delay(1000)]);
+    await Promise.race([document.fonts.ready, delay(420)]);
     await nextFrame();
 
     this.loadPrefs();
@@ -213,7 +219,8 @@ export class Game {
     await nextFrame();
 
     loader(0.24, 'Sculpture du relief…');
-    this.terrain = createPlayableTerrain(createSnowBumpTexture(this.renderer.capabilities.getMaxAnisotropy()), this.lowPower);
+    this.bumpTexture = createSnowBumpTexture(this.renderer.capabilities.getMaxAnisotropy());
+    this.terrain = createPlayableTerrain(this.bumpTexture, this.lowPower);
     this.scene.add(this.terrain.mesh);
     this.scene.add(createDistantRanges());
     await nextFrame();
@@ -222,7 +229,8 @@ export class Game {
     this.domain = getDomain();
     const clearance = makeTrailClearance(this.domain, 4.6);
     loader(0.5, 'Plantation des sapins…');
-    const vegetation = createVegetation(this.layout, this.lowPower, clearance);
+    // Aucun arbre ni rocher dans l'emprise des zones sport (snowpark, lac, paroi…).
+    const vegetation = createVegetation(this.layout, this.lowPower, (x, z) => clearance(x, z) || this.isSportFootprint(x, z));
     this.scene.add(vegetation.group);
     this.colliders.addAll(vegetation.colliders);
     await nextFrame();
@@ -273,6 +281,7 @@ export class Game {
 
     this.mapView = new MapView(this.domain, {
       onTeleport: (target) => this.teleportFromMap(target),
+      onStartActivity: (activityId) => this.startActivity(activityId),
       onSetGps: (poi) => this.setGps(poi),
       onClearGps: () => this.clearGps(),
       onClose: () => this.closeMap(),
@@ -322,26 +331,51 @@ export class Game {
   };
 
   private currentDpr(): number {
-    const max = this.tier === 'low' ? 1 : this.tier === 'medium' ? 1.25 : 1.5;
+    const max = this.tier === 'low' ? 1 : this.tier === 'medium' ? 1.15 : 1.3;
     return Math.min(window.devicePixelRatio || 1, max);
   }
 
+  /** Reconstruit le relief avec la finesse et le shader du preset courant. */
+  private rebuildTerrain(): void {
+    if (!this.scene || !this.terrain || !this.bumpTexture) return;
+    const next = createPlayableTerrain(this.bumpTexture, this.lowPower);
+    this.scene.remove(this.terrain.mesh);
+    this.terrain.mesh.geometry.dispose();
+    (this.terrain.mesh.material as THREE.Material).dispose();
+    this.terrain = next;
+    this.scene.add(next.mesh);
+  }
+
   private applyQualityTier(): void {
+    const wasLow = this.lowPower;
     this.resolveQuality();
     if (!this.renderer || !this.cameraRig) return;
+    const low = this.tier === 'low';
     const dpr = this.currentDpr();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.shadowMap.enabled = !low;
     this.cameraRig.setAspect(window.innerWidth / window.innerHeight);
     this.postfx?.setSize(window.innerWidth, window.innerHeight, dpr);
+    this.postfx?.setTier(this.tier);
+    this.weatherFx?.setQuality(low);
     if (this.sun) {
       const size = this.tier === 'high' ? 2048 : 1024;
+      const ext = low ? 62 : this.tier === 'medium' ? 80 : 94;
+      this.sun.castShadow = !low;
       this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.camera.left = -ext;
+      this.sun.shadow.camera.right = ext;
+      this.sun.shadow.camera.top = ext;
+      this.sun.shadow.camera.bottom = -ext;
+      this.sun.shadow.camera.updateProjectionMatrix();
       if (this.sun.shadow.map) {
         this.sun.shadow.map.dispose();
         this.sun.shadow.map = null;
       }
     }
+    if (wasLow !== low && this.terrain) this.rebuildTerrain();
+    this.lastFrame = performance.now();
   }
 
   private setupRenderer(): void {
@@ -538,6 +572,7 @@ export class Game {
       return;
     }
 
+    this.syncSnowparkGround();
     this.accumulator = Math.min(this.accumulator + dt, 0.1);
     let steps = 0;
     const startX = this.state.x;
@@ -564,7 +599,7 @@ export class Game {
       }
       if (this.state.status === 'skiing' || this.state.status === 'airborne') {
         this.checkObstacles();
-        if (this.ui.getState() === 'playing') {
+        if (this.ui.getState() === 'playing' && !this.snowparkGround) {
           this.trackTrail(dt);
           this.checkTrailFinish();
         }
@@ -596,6 +631,31 @@ export class Game {
   }
 
   // ── Disciplines spéciales : boucle, événements, activités ────────────────
+
+  /** Emprise au sol des zones sport : ni arbres ni rochers dedans. */
+  private isSportFootprint(x: number, z: number): boolean {
+    for (const zone of ZONES) {
+      if (zone.kind === 'air') continue;
+      const lim = zone.kind === 'trail' ? 18 : zone.kind === 'snowpark' ? zone.radius + 12 : zone.radius + 6;
+      if (zoneDistance(zone, x, z) < lim) return true;
+    }
+    return false;
+  }
+
+  /** Active le relief du snowpark (halfpipe + kickers) dans la physique du ski/snowboard. */
+  private syncSnowparkGround(): void {
+    if (!this.physics || !this.state) return;
+    const s = this.state;
+    const park =
+      !this.special &&
+      (inSnowpark(s.x, s.z, 16) ||
+        this.activeActivity?.def.zoneId === 'snowpark-arolles' ||
+        (this.disciplineId === 'snowboard' && zoneAt(s.x, s.z, 6)?.id === 'snowpark-arolles'));
+    if (park === this.snowparkGround) return;
+    this.snowparkGround = park;
+    this.physics.setGroundOverride(park ? snowparkHeightAt : null);
+    if (park && s.status === 'ready') s.y = snowparkHeightAt(s.x, s.z);
+  }
 
   private syncAudioMixer(): void {
     const s = this.progress.data.settings;
@@ -690,7 +750,8 @@ export class Game {
     const sp = this.special;
     const zone = this.specialZone;
     if (!sp || !zone) return;
-    if (jumpPressed && sp.status === 'crashed' && !this.activeActivity) {
+    if ((jumpPressed || this.pendingJump) && (sp.status === 'crashed' || sp.status === 'landed' || sp.status === 'finished') && !this.activeActivity) {
+      this.pendingJump = false;
       this.recoverSpecial();
       return;
     }
@@ -936,7 +997,6 @@ export class Game {
     let previousBest: number | null = null;
     let bestTime: number | null = record?.completed ? record.time : null;
     let bestScore: number | null = record?.completed ? record.score : null;
-    let rank: number | null = null;
     const rewards: string[] = [];
     let series: SeriesObjective[] = [];
     let completedChallenges: string[] = [];
@@ -957,8 +1017,6 @@ export class Game {
       if (report.levelAfter > report.levelBefore) rewards.push(`Niveau ${report.levelAfter} !`);
       for (const title of completedChallenges) rewards.push(`Défi : ${title}`);
       for (const s of series) rewards.push(`Série ${DISCIPLINES[s.discipline].short} : ${s.title}`);
-      const lb = localLeaderboard(def, { time: report.bestTime, score: report.bestScore, completed: true });
-      rank = lb.rank;
       const ms = this.checkMilestones(false);
       for (const m of ms.milestones) rewards.push(`Collection : ${m.title}`);
     } else {
@@ -978,7 +1036,6 @@ export class Game {
       isRecord,
       newMedal,
       firstCompletion,
-      rank,
       rewards,
     });
     this.ui.setState('finished');
@@ -1000,8 +1057,12 @@ export class Game {
     this.rig.setEquipment(DISCIPLINES[kind].equipment, this.progress.cosmeticState());
     this.ui.setPauseDiscipline(kind);
     this.rig.setSportMode(kind);
+    this.cameraRig.setSport(kind);
+    this.physics.setGroundOverride(null);
+    this.snowparkGround = false;
     this.specialZones.setActive(zone.id);
     this.specialZones.setGateProgress(zone.id, 0);
+    this.specialZones.setGateFocus(zone.id, null);
     this.pendingJump = false;
     this.accumulator = 0;
     this.powder.reset();
@@ -1017,6 +1078,9 @@ export class Game {
   }
 
   private leaveSpecial(): void {
+    this.physics.setGroundOverride(null);
+    this.snowparkGround = false;
+    this.cameraRig?.setSport(null);
     if (!this.special && !this.specialZone) return;
     this.special = null;
     this.specialZone = null;
@@ -1039,7 +1103,7 @@ export class Game {
     const s = this.state;
     s.x = x;
     s.z = z;
-    s.y = heightAt(x, z);
+    s.y = snowparkHeightAt(x, z);
     s.vx = 0;
     s.vy = 0;
     s.vz = 0;
@@ -1076,11 +1140,14 @@ export class Game {
     const uiState = this.ui.getState();
     if (uiState === 'loading') return;
     void this.audio.start();
+    if (this.mapOpen) this.closeMap();
     this.ui.closePanels(true);
     if (uiState === 'menu') this.cameraRig.setContext('play', this.state);
     this.input.setActive(true);
     this.ridingLift = null;
     this.rig.root.visible = true;
+    this.physics.setGroundOverride(null);
+    this.snowparkGround = false;
     this.activeActivity = {
       def,
       time: 0,
@@ -1093,7 +1160,6 @@ export class Game {
       gates: null,
       gateKey: null,
       speedReached: false,
-      bestRank: null,
     };
     this.lastActivityId = id;
     const act = this.activeActivity;
@@ -1113,6 +1179,24 @@ export class Game {
         act.gateKey = useRails ? `${zone.id}#rails` : zone.id;
       }
       if (act.gateKey) this.specialZones.setGateProgress(act.gateKey, 0);
+      this.specialZones.setGateFocus(zone.id, def.kind === 'slalom' ? `${zone.id}#slalom` : act.gateKey);
+      // Slalom : départ 9 m derrière la première porte, aligné sur la suivante.
+      if (def.kind === 'slalom' && act.gates && act.gates.length > 1 && this.special) {
+        const sp = this.special;
+        const g0 = act.gates[0];
+        const g1 = act.gates[1];
+        const gyaw = Math.atan2(g1.x - g0.x, g1.z - g0.z);
+        const bx = g0.x - Math.sin(gyaw) * 9;
+        const bz = g0.z - Math.cos(gyaw) * 9;
+        resetSportState(sp, zone);
+        sp.x = bx;
+        sp.z = bz;
+        sp.yaw = gyaw;
+        sp.y = sp.kind === 'iceskate' ? iceHeightAt(bx, bz) : heightAt(bx, bz);
+        sp.nextCheckpoint = 0;
+        this.syncStateFromSpecial();
+        this.cameraRig.snap(this.state, 'play');
+      }
     } else {
       this.leaveSpecial();
       this.applyDiscipline(def.discipline);
@@ -1121,6 +1205,9 @@ export class Game {
         this.domainScene.setCurrentTrail(this.currentTrail);
         this.physics.setFinishEnabled(false);
         this.resetSkierAt(zone.start.x, zone.start.z, zone.start.yaw);
+        this.syncSnowparkGround();
+        this.specialZones.setActive(zone.id);
+        this.specialZones.setGateFocus(zone.id, null);
         const zrep = this.progress.discoverZone(zone.id);
         if (zrep.xpGained > 0) this.handleProgress(zrep, `Zone découverte : ${zone.name} · +40 XP`);
       } else {
@@ -1497,7 +1584,8 @@ export class Game {
   private checkObstacles(): void {
     const s = this.state;
     if (s.speed < 1.2) return;
-    const aboveGround = s.y - heightAt(s.x, s.z);
+    const groundY = this.physics.groundAt(s.x, s.z);
+    const aboveGround = s.y - groundY;
     if (aboveGround > 2.1) return;
     const hit = this.colliders.hit(s.x, s.z, 0.5);
     if (!hit) return;
@@ -1514,7 +1602,7 @@ export class Game {
     const push = hit.r + 0.58;
     s.x = hit.x + nx * push;
     s.z = hit.z + nz * push;
-    s.y = heightAt(s.x, s.z);
+    s.y = this.physics.groundAt(s.x, s.z);
     const side = Math.sign(s.vx * Math.cos(s.yaw) - s.vz * Math.sin(s.yaw)) || 1;
     s.vx = nx * 2.4;
     s.vz = nz * 2.4;
@@ -1676,8 +1764,11 @@ export class Game {
     const trail = this.currentTrail;
     const info = DIFFICULTIES[trail.difficulty];
     const spec = DISCIPLINES[this.disciplineId];
+    const park = this.snowparkGround && !this.ridingLift;
+    const parkZone = park ? ZONES.find((z) => z.id === 'snowpark-arolles') : null;
+    const hAct = this.hudActivity();
     const relevant = s.status === 'skiing' || s.status === 'airborne' || s.status === 'crashed' || this.ridingLift !== null;
-    const prog = trail.id === COMBE_ID ? trailProgress(s.z) : progressOnTrail(trail, s.x, s.z);
+    const prog = park ? hAct?.progress ?? 0 : trail.id === COMBE_ID ? trailProgress(s.z) : progressOnTrail(trail, s.x, s.z);
     const gpsHud: HudGps | null = this.gps
       ? {
           name: this.gps.name,
@@ -1689,16 +1780,16 @@ export class Game {
     const temp = `${this.skyState.tempC < 0 ? '−' : ''}${Math.abs(this.skyState.tempC)} °C`;
     this.ui.updateHud({
       speedKmh: s.speed * 3.6,
-      timer: s.runTime,
+      timer: this.activeActivity ? this.activeActivity.time : s.runTime,
       altitude: s.y,
       progress: prog,
       offTrail: relevant ? s.offTrail : false,
       crashed: s.status === 'crashed',
       ready: s.status === 'ready',
-      trailName: trail.name,
-      difficultyLabel: `PISTE ${info.short}`,
-      badge: info.badge,
-      badgeClass: info.cssClass,
+      trailName: park ? parkZone?.name ?? 'Snowpark des Arolles' : trail.name,
+      difficultyLabel: park ? 'ZONE · SNOWPARK' : `PISTE ${info.short}`,
+      badge: park ? spec.icon : info.badge,
+      badgeClass: park ? 'trail-badge-blue' : info.cssClass,
       disciplineShort: spec.short,
       disciplineIcon: spec.icon,
       weatherIcon: weather.icon,
@@ -1709,7 +1800,7 @@ export class Game {
       xp: this.progress.data.xp,
       credits: this.progress.data.credits,
       gps: gpsHud,
-      activity: this.hudActivity(),
+      activity: hAct,
     });
     this.ui.drawMinimap({ x: s.x, z: s.z, yaw: s.yaw, speed: s.speed });
   }
@@ -1724,6 +1815,8 @@ export class Game {
       if (sp.status === 'crashed') {
         text = 'Chute ! Appuie sur Saut pour repartir';
         mode = 'crash';
+      } else if (sp.status === 'landed' || sp.status === 'finished') {
+        text = 'Posé ! Appuie sur Saut ou Repli pour repartir';
       } else if (sp.status === 'ready') {
         const readyText: Record<SpecialKind, string> = {
           wingsuit: 'Pousse vers l’avant pour sauter dans le vide',
@@ -1772,9 +1865,14 @@ export class Game {
       mode = 'crash';
     } else if (this.ui.getState() === 'playing') {
       const near = nearestLiftBase(this.domain, s.x, s.z, 17);
+      const act = this.activeActivity;
       if (near) {
         text = `Monter · ${near.lift.name}`;
         liftButton = 'MONTER';
+      } else if (act && !act.done && act.def.kind === 'tricks') {
+        text = 'Prends de la vitesse, saute les kickers et fais un 360° avec le joystick en l’air';
+      } else if (s.status === 'ready' && this.disciplineId === 'snowboard' && inSnowpark(s.x, s.z, 30)) {
+        text = 'Snowpark : descends l’axe, saute les tremplins et enchaîne les figures';
       } else if (s.status === 'ready') {
         text = "Pousse vers l'avant pour t'élancer";
       }
@@ -1842,6 +1940,8 @@ export class Game {
       if (zone) {
         this.activeActivity = null;
         this.lastActivityId = null;
+        this.physics.setGroundOverride(null);
+        this.snowparkGround = false;
         this.gps = null;
         this.mapView.setGps(null);
         this.ui.setState('playing');
@@ -1856,6 +1956,9 @@ export class Game {
           this.domainScene.setCurrentTrail(this.currentTrail);
           this.physics.setFinishEnabled(false);
           this.resetSkierAt(zone.start.x, zone.start.z, zone.start.yaw);
+          this.syncSnowparkGround();
+          this.specialZones.setActive(zone.id);
+          this.specialZones.setGateFocus(zone.id, null);
           const zrep = this.progress.discoverZone(zone.id);
           if (zrep.xpGained > 0) this.handleProgress(zrep, `Zone découverte : ${zone.name} · +40 XP`);
           else this.checkMilestones();
@@ -2136,7 +2239,7 @@ export class Game {
   handleTouchRecover(): void {
     if (this.ui.getState() !== 'playing') return;
     if (this.special) {
-      if (this.special.status === 'crashed' && !this.activeActivity) this.recoverSpecial();
+      if ((this.special.status === 'crashed' || this.special.status === 'landed' || this.special.status === 'finished') && !this.activeActivity) this.recoverSpecial();
       return;
     }
     if (this.state.status === 'crashed') this.input.press('jump');
@@ -2244,6 +2347,9 @@ export class Game {
     this.rig.root.visible = true;
     this.activeActivity = null;
     this.lastActivityId = null;
+    this.physics.setGroundOverride(null);
+    this.snowparkGround = false;
+    this.cameraRig.setSport(null);
     this.currentTrail = this.domain.trailById[COMBE_ID];
     this.domainScene.setCurrentTrail(this.currentTrail);
     this.physics.setFinishEnabled(true);

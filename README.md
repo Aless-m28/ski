@@ -1,9 +1,19 @@
 # ALPINE — Dent de Valmont
 
 Jeu 3D open world dans le navigateur, gratuit et sans installation (PC et mobile).
-Ce dépôt contient le **Lot 3** d'Alpine v2 : ski, snowboard et luge du Lot 2, enrichis de 6 nouvelles disciplines, de zones dédiées, de 21 défis chronométrés, de contenu long, d'un vrai mixage audio et d'écrans de fin soignés.
+Ce dépôt contient le **Lot 4** d'Alpine v2 : ski, snowboard et luge du Lot 2, les 6 disciplines spéciales et les 7 zones du Lot 3, remises à niveau pour le Lot 4 (décor et jeu complets, snowpark jouable, thermiques crédibles, lancement direct depuis la carte, records locaux honnêtes, tactile complet, presets graphiques à chaud).
 
 **Jouer :** https://aless-m28.github.io/ski/
+
+## Le Lot 4 en bref
+
+- **5 disciplines spéciales peaufinées** : parapente, motoneige, VTT, patinage sur lac gelé et alpinisme ont été rejouées et corrigées (physique, caméras dédiées, tenues, animations, clamps de sortie de zone, retour au ski). La voile de parapente est un arc continu à 18 cellules avec suspentes et freins ; le patineur pousse alternativement les jambes et les bras ; la corde d'escalade suit les 16 prises jusqu'au relais.
+- **7 zones sport terminées** : plateforme de décollage du Belvédère et thermiques crédibles (particules en spirale, volutes montantes, oiseaux planeurs, fanion au sol — aucun cylindre), circuit motoneige damé et portiques orientés, sentier VTT en terre avec portiques et rails, lac gelé (texture de glace, liseré, berge de neige, portiques et plots), paroi d'escalade texturée avec prises, boulons, dégaines et corde, halfpipe et kickers du snowpark.
+- **Snowpark jouable** : halfpipe à fond plat (profil partagé physique/rendu), 4 kickers dont 3 gros, décollage automatique sur la lèvre, figures 360° validées à l'atterrissage, activité « Freestyle au snowpark » terminable en enchaînant deux kickers.
+- **Lancement direct** : sur la carte (`M`), une zone sport sélectionnée affiche un sélecteur d'activité, son objectif et un bouton **Lancer l'activité** (téléportation + discipline + chrono en un clic). Chaque départ possède un marqueur visible dans le monde (portique « DÉPART » ou balise totem).
+- **Records locaux honnêtes** : les 5 rivaux fictifs ont été supprimés. Le profil et l'écran de fin n'affichent que vos records personnels enregistrés sur l'appareil, avec la mention explicite « Aucun classement en ligne ».
+- **Tactile complet** : joystick, SAUT, REPLI, SPORT et CAMÉRA, vérifiés en 390×844, 844×390 et 320 px sans chevauchement ni débordement.
+- **Qualité graphique immédiate** : chaque preset modifie tout de suite le relief, les ombres, le post-traitement, la météo, la résolution et la densité de végétation.
 
 ![ALPINE — menu du jeu, massif de la Dent de Valmont](docs/hero.jpg)
 
@@ -47,7 +57,7 @@ Toutes les zones ont un calque **Zones 7** sur la carte (`M`), avec leur emprise
 
 ### 21 activités chronométrées, médailles et records
 
-Chaque activité a un objectif, un chrono, une récompense (XP + crédits), un record local et 3 seuils de médaille (bronze, argent, or). Elles se lancent depuis **Profil & défis → Activités & défis → Lancer** (le jeu téléporte dans la zone, met la bonne discipline et démarre le défi).
+Chaque activité a un objectif, un chrono, une récompense (XP + crédits), un record local et 3 seuils de médaille (bronze, argent, or). Elles se lancent depuis **Profil & défis → Activités & défis → Lancer**, ou directement depuis la **carte (`M`)** : sélectionnez une zone sport, choisissez l'activité puis cliquez **Lancer l'activité** (le jeu ferme la carte, téléporte dans la zone, met la bonne discipline et démarre le défi).
 
 - **Ski alpin** : Descente du Chamois, Slalom du Chamois (6 portes sur la Combe), Vitesse sur la Combe (72 km/h minimum).
 - **Snowboard** : Descente en snowboard, Freestyle au snowpark (2 figures), Halfpipe des Arolles (3 figures).
@@ -59,12 +69,12 @@ Chaque activité a un objectif, un chrono, une récompense (XP + crédits), un r
 - **Patinage** : Anneau de vitesse (2 tours), Slalom sur glace (6 plots).
 - **Alpinisme** : Voie des Cristaux (16 prises), Ascension express (16 prises en moins de 70 s).
 
-Les défis de vitesse se terminent à l’arrivée de la Combe ou au bout du temps imparti ; la médaille dépend de la vitesse maximale atteinte. Un écran de fin de défi affiche réussite ou échec, chrono ou score, médaille, record, rang local, séries et récompenses. Les activités échouées ne sont pas enregistrées et se rejouent en un clic.
+Les défis de vitesse se terminent à l’arrivée de la Combe ou au bout du temps imparti ; la médaille dépend de la vitesse maximale atteinte. Un écran de fin de défi affiche réussite ou échec, chrono ou score, médaille, record local, séries et récompenses, avec les boutons **Refaire le défi** et **Continuer en libre**. Les activités échouées ne sont pas enregistrées et se rejouent en un clic.
 
 ### Contenu long — et sa durée réelle
 
 - **Séries d’objectifs** : 3 objectifs par discipline (réussir une activité, décrocher l’argent, décrocher l’or), soit **27 objectifs** récompensés en XP et crédits.
-- **Classements locaux** : pour chaque activité, un classement hors ligne avec 5 rivaux fictifs (club de Valmont) et votre meilleur résultat, consultable dans le profil. Aucun serveur, aucun autre joueur réel.
+- **Records locaux** : pour chaque activité, seul votre meilleur résultat enregistré sur cet appareil est affiché (« Vous »), dans le profil et sur l'écran de fin. Aucun rival fictif, aucun classement en ligne, aucun serveur : c'est écrit clairement à l'écran.
 - **Chronos par piste** : records des 260 pistes, temps, vitesse max, chutes.
 - **Exploration par massif** : suivi des pistes et sommets découverts dans les 3 secteurs (Valmont, Les Arolles, Les Cristaux).
 - **Récompenses de collection** : 10 jalons (25 / 75 / 150 / 260 pistes, 13 remontées, 4 sommets, 3 stations, 7 zones, 10 et 21 médailles).
@@ -120,7 +130,7 @@ Le jeu détecte les appareils mobiles / tactiles et choisit un preset adapté. P
 - `?quality=medium` : qualité intermédiaire.
 - `?quality=low` : qualité allégée pour les téléphones modestes (résolution réduite, relief et végétation simplifiés, sans MSAA ni post-traitement lourd).
 
-Le paramètre d’URL est prioritaire sur le réglage enregistré et reste actif pendant la session. Changer de preset dans les réglages applique tout de suite la résolution, les ombres et le post-traitement ; le relief et la végétation complets sont rechargés au prochain démarrage.
+Le paramètre d’URL est prioritaire sur le réglage enregistré et reste actif pendant la session. Changer de preset dans les réglages s'applique immédiatement : résolution, ombres (taille de carte et distance), relief (maillage reconstruit), post-traitement (bloom, vignette, grain), météo et densité de végétation.
 
 ## Stack
 
@@ -137,14 +147,14 @@ src/
   style.css               Interface du Lot 1
   lot2.css                Styles du Lot 2 (carte, panneaux, HUD enrichi, mobile paysage)
   map.css                 Styles de la carte réécrite (cadre plein, zoom, calque Zones)
-  lot3.css                Styles du Lot 3 (défis, fin de défi, profil enrichi, réglages son, responsive)
+  lot3.css                Styles des Lots 3 et 4 (défis, fin de défi, profil, carte, tactile, responsive)
   game/
     terrain.ts            Relief et piste signature Combe du Chamois (fonctions pures)
     domain.ts             Domaine complet : 260 pistes, 13 remontées, 3 stations, 4 sommets
     weather.ts            Météo, heure de jeu, cycle jour/nuit, effets sur la glisse
     disciplines.ts        9 disciplines : réglages, équipement, zone dédiée
     sports.ts             Physique des 6 disciplines spéciales (vol, véhicules, glace, escalade)
-    activities.ts         7 zones, 21 activités, médailles, séries, classements locaux, jalons, durée estimée
+    activities.ts         7 zones, 21 activités, médailles, séries, records locaux, profil du snowpark, lac et thermiques
     courses.ts            Portes du slalom de la Combe
     progression.ts        XP, niveaux, crédits, défis, collection, records, activités, sauvegarde
     physics.ts            Modèle de ski (SkiPhysics, états, événements, conditions)
@@ -178,9 +188,9 @@ tests/                    Tests Vitest (physique, sports, terrain, entrées, HUD
 
 Simulation à pas fixe (1/120 s), indépendante du rendu.
 
-- **Ski, snowboard, luge** : gravité projetée sur le plan tangent, carving, traînée, freinage, poudreuse hors-piste, saut, 360°, chutes, relevé, repli. Le ski alpin du Lot 1 est conservé à l’identique ; météo et disciplines appliquent des multiplicateurs.
+- **Ski, snowboard, luge** : gravité projetée sur le plan tangent, carving, traînée, freinage, poudreuse hors-piste, saut, 360°, chutes, relevé, repli. Le ski alpin du Lot 1 est conservé ; météo et disciplines appliquent des multiplicateurs. Dans le snowpark, le sol passe par un profil dédié (`snowparkHeightAt`) : halfpipe à fond plat, murs symétriques, kickers à rampe absolue et décollage automatique sur la lèvre, atterrissage sur figure avec tolérance de rotation.
 - **Wingsuit** : vitesse et pente de vol (plongée / finesse / frein), virage à taux limité, alignement progressif de la vitesse, fenêtre d’atterrissage avec contrôle de la vitesse verticale (arrondi) et de la vitesse horizontale.
-- **Parapente** : voile lente, frein qui ralentit et augmente le taux de chute, virage appuyé + frein = spirale (désactivée près du sol), courants ascendants cylindriques, arrondi à l’atterrissage.
+- **Parapente** : voile lente, frein qui ralentit et augmente le taux de chute, virage appuyé + frein = spirale (désactivée près du sol), thermiques ascendants (spirale de particules, volutes, oiseaux), arrondi à l’atterrissage.
 - **Motoneige, VTT, patinage** : accélération, freinage, adhérence latérale par discipline, pente du terrain, rayon de braquage dépendant de la vitesse ; le lac gelé est un disque avec glissade le long du bord ; le patinage ajoute des poussées périodiques et un arrêt hockey.
 - **Alpinisme** : progression sur 16 prises avec alternance de côté, endurance qui baisse en grimpant et remonte au repos ; épuisement = deux prises perdues ; arrivée au sommet de la voie.
 
@@ -194,7 +204,7 @@ Prérequis : Node.js 20+ (Node 22 utilisé en CI).
 npm ci
 npm run dev        # serveur local Vite
 npm run typecheck  # vérification TypeScript stricte
-npm test           # 76 tests Vitest
+npm test           # 78 tests Vitest
 npm run build      # typecheck + build de production dans dist/
 npm run preview    # prévisualiser le build
 ```
@@ -203,26 +213,25 @@ Le build utilise `base: './'` : le site fonctionne aussi bien à la racine qu’
 
 ## Tests automatisés
 
-`npm test` exécute **76 tests** couvrant :
+`npm test` exécute **78 tests** couvrant :
 
 - **Lot 1** : terrain, physique (départ, accélération, carving, freinage, poudreuse, saut, 360°, chutes, relevé, arrivée, repli, descente complète sur la Combe du Chamois), entrées, HUD, mini-carte, implantation et collisions ;
 - **domaine** : 260 pistes et répartition des difficultés, 13 remontées, 3 stations et 4 sommets, départs et arrivées valides, hubs et connexions ;
 - **météo** : 5 météos, effets de glisse, cycle jour/nuit, heure de jeu, tempête ;
 - **progression** : XP et niveaux, crédits, déblocages, défis, collection, records par piste, activités, médailles, séries, zones, jalons de collection, mixage audio, sauvegarde/chargement (dont migration douce d’anciennes sauvegardes) et réinitialisation ;
 - **disciplines** : 9 disciplines, équipements, conservation du ski alpin et stabilité ski / snowboard / luge ;
-- **sports** : pilotes automatiques qui mènent à la réussite le wingsuit (anneaux + atterrissage), le parapente (anneaux + thermique + pose), la motoneige (2 tours et slalom), le VTT (checkpoints et rails), le patinage (anneau et slalom) et l’alpinisme (16 prises + sommet) ; cohérence des 21 activités, seuils de médailles, séries et classements locaux.
+- **sports** : pilotes automatiques qui mènent à la réussite le wingsuit (anneaux + atterrissage), le parapente (anneaux + thermique + pose), la motoneige (2 tours et slalom), le VTT (checkpoints et rails), le patinage (anneau et slalom) et l’alpinisme (16 prises + sommet) ; cohérence des 21 activités, seuils de médailles, séries et records locaux sans rivaux ; tests dédiés au snowpark (sol plat, murs symétriques, décollage kicker, 360° snowboard sans chute).
 
 La CI (`.github/workflows/deploy.yml`) lance `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, puis déploie `dist/` sur GitHub Pages à chaque push sur `main`.
 
-## Limites du Lot 3 et suites
+## Limites du Lot 4 et suites
 
 Ce qui reste perfectible ou volontairement simplifié :
 
-- **Lancement des défis** : les activités se lancent depuis le profil (onglet « Activités & défis ») ou en se téléportant dans une zone sur la carte ; il n’y a pas de bouton « défi » directement dans le HUD.
-- **Classements locaux** : 5 rivaux fictifs par activité, hors ligne. Pas de classement mondial ni de sauvegarde en ligne.
-- **Snowpark** : le halfpipe et les kickers sont visuels (pas de collision dédiée) ; les figures se font avec le saut et la rotation du snowboard sur la pente du park.
-- **Vol** : wingsuit et parapente sont simplifiés (pas de collisions avec les arbres ou les falaises en vol, pas de cordes ni de pilotage de voile détaillé) ; les thermiques sont des cylindres ascendants.
+- **Classement** : uniquement des records locaux (un seul joueur, « Vous »). Pas de classement en ligne ni de sauvegarde serveur.
+- **Vol** : wingsuit et parapente restent simplifiés (pas de collision avec les arbres ou les falaises en vol, pas de cordes ni de pilotage de voile détaillé) ; les thermiques sont visuels et ascendants mais ne modélisent pas de vraie météo locale.
 - **Escalade** : progression scénarisée sur les 16 prises (pas de grimpe libre ni de corde physique).
-- **Préréglage graphique à chaud** : le relief et la végétation complets suivent le preset au rechargement ; les déblocages restent cosmétiques ; les remontées sont des trajets animés scénarisés.
-- **Carte** : au dézoom, 52 pistes majeures sont tracées ; les 260 apparaissent en zoom rapproché. Les libellés en collision sont masqués plutôt qu’empilés.
-- **Durée de vie** : les estimations 45 min–1 h 30 / 2–4 h / 6–12 h sont indicatives et dépendent du niveau du joueur ; rien n’est infini.
+- **Snowpark** : les rails et modules VTT restent des checkpoints ; le snowpark se joue en snowboard (le ski alpin y bénéficie aussi du relief et du décollage). Les 360° se font sur les gros kickers ou avec un saut manuel lancé.
+- **Décor** : les zones sport sont procédurales et stylisées (pas de modèles sculptés) ; les captures `docs/` datent encore du Lot 3.
+- **Performance** : le preset élevé vise 60 i/s sur un PC correct avec GPU ; les mesures faites dans le navigateur cloud (rendu logiciel) ne sont pas représentatives d'un PC de joueur.
+- **Carte** : au dézoom, 52 pistes majeures sont tracées ; les 260 apparaissent en zoom rapproché. Les libellés en collision sont masqués plutôt qu'empilés.

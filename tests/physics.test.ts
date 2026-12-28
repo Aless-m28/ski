@@ -9,7 +9,8 @@ import {
   type PhysicsInput,
   type SkiWorld,
 } from '../src/game/physics';
-import { WORLD, clamp, trailCenterX, trailYaw } from '../src/game/terrain';
+import { WORLD, clamp, heightAt, trailCenterX, trailYaw } from '../src/game/terrain';
+import { SNOWPARK, snowparkHeightAt } from '../src/game/activities';
 
 const DT = 1 / 120;
 
@@ -303,6 +304,57 @@ describe('Physique du ski', () => {
       expect(Number.isFinite(state.speed)).toBe(true);
       expect(state.speed).toBeLessThanOrEqual(46.01);
     }
+  });
+});
+
+describe('Snowpark des Arolles', () => {
+  it('halfpipe : sol plat dans la largeur et murs symétriques', () => {
+    const { cx, cz, wallEdge } = SNOWPARK;
+    expect(snowparkHeightAt(cx - 4, cz)).toBeCloseTo(snowparkHeightAt(cx + 4, cz), 5);
+    expect(snowparkHeightAt(cx - wallEdge, cz + 10)).toBeCloseTo(snowparkHeightAt(cx + wallEdge, cz + 10), 5);
+    expect(snowparkHeightAt(cx + wallEdge, cz + 10)).toBeGreaterThan(snowparkHeightAt(cx + 4, cz + 10) + 2);
+    // Hors de l'emprise, le relief naturel est inchangé.
+    expect(snowparkHeightAt(cx, cz - 70)).toBeCloseTo(heightAt(cx, cz - 70), 5);
+  });
+
+  it('décolle sur un kicker et valide un 360 snowboard sans chute', () => {
+    const world: SkiWorld = {
+      ...planeWorld(0.3),
+      trailCenterX: () => SNOWPARK.cx,
+      trailDistance: () => -10,
+      trailHalfWidth: 60,
+      isOutOfBounds: () => false,
+    };
+    const physics = new SkiPhysics(world);
+    physics.setDiscipline('snowboard');
+    physics.setGroundOverride(snowparkHeightAt);
+    const state = createSkierState(world);
+    state.x = SNOWPARK.cx;
+    state.z = SNOWPARK.cz - 50;
+    state.y = snowparkHeightAt(state.x, state.z);
+    state.yaw = 0;
+    state.status = 'ready';
+    let jumped = false;
+    let trick = false;
+    let landed: Extract<PhysicsEvent, { type: 'land' }> | null = null;
+    let crashed = false;
+    for (let i = 0; i < 1400 && !(trick && landed); i++) {
+      const dx = state.x - SNOWPARK.cx;
+      const steer = (state.status as string) === 'airborne' ? 1 : Math.abs(dx) > 0.35 ? (dx > 0 ? -0.3 : 0.3) : 0;
+      const evs = physics.step(state, { ...NEUTRAL_INPUT, forward: 1, steer }, DT);
+      for (const e of evs) {
+        if (e.type === 'jump') jumped = true;
+        if (e.type === 'trick') trick = true;
+        if (e.type === 'crash') crashed = true;
+        if (e.type === 'land' && e.turns >= 1) landed = e;
+      }
+      if (state.z > SNOWPARK.cz + 30) break;
+    }
+    expect(jumped).toBe(true);
+    expect(trick).toBe(true);
+    expect(landed).not.toBeNull();
+    expect(crashed).toBe(false);
+    expect(state.status).toBe('skiing');
   });
 });
 

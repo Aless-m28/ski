@@ -2,7 +2,7 @@
  * Zones dédiées, activités, séries d'objectifs, médailles et classements locaux.
  * Logique pure (sans Three.js), testable avec Vitest.
  */
-import { trailBaseY, trailCenterX, heightAt, clamp } from './terrain';
+import { trailBaseY, trailCenterX, heightAt, clamp, smoothstep } from './terrain';
 import { COMBE_SLALOM_GATES } from './courses';
 import type { DisciplineId } from './disciplines';
 
@@ -79,6 +79,78 @@ export function iceHeightAt(x: number, z: number): number {
   const dx = x - trailCenterX(z);
   const inside = Math.max(0, 1 - Math.abs(dx) / LAKE.radius);
   return LAKE.yAt(z) + Math.max(0, 0.4 * (1 - inside)) * 0;
+}
+
+/**
+ * Snowpark des Arolles : halfpipe creusé dans la neige et tremplins alignés sur l'axe de la piste.
+ * Le profil est partagé par le rendu et la physique (source unique de vérité).
+ */
+export const SNOWPARK = {
+  cx: -280,
+  cz: 360,
+  halfLen: 28,
+  floorHalf: 4.0,
+  wallEdge: 9.4,
+  wallHeight: 3.1,
+  lift: 0.28,
+  kickers: [
+    { x: 0, z: -15, w: 5.2, l: 6.4, h: 1.65 },
+    { x: 0, z: 1, w: 5.4, l: 6.8, h: 1.85 },
+    { x: 0, z: 17, w: 5.2, l: 6.4, h: 1.7 },
+    { x: -3.0, z: -24, w: 2.6, l: 5.2, h: 1.1 },
+  ],
+} as const;
+
+/** Surélévation du snowpark au-dessus du terrain naturel (0 hors du park). */
+export function snowparkOffsetAt(x: number, z: number): number {
+  const dx = x - SNOWPARK.cx;
+  const dz = z - SNOWPARK.cz;
+  const az = Math.abs(dz);
+  let off = 0;
+  if (az < SNOWPARK.halfLen && Math.abs(dx) <= SNOWPARK.wallEdge + 0.35) {
+    const endFade = 1 - smoothstep(SNOWPARK.halfLen - 4, SNOWPARK.halfLen, az);
+    const lateral = clamp((Math.abs(dx) - SNOWPARK.floorHalf) / (SNOWPARK.wallEdge - SNOWPARK.floorHalf), 0, 1);
+    const wall = SNOWPARK.wallHeight * lateral * lateral * (3 - 2 * lateral);
+    off += (SNOWPARK.lift + wall) * endFade;
+  }
+  for (const k of SNOWPARK.kickers) {
+    if (Math.abs(dx - k.x) <= k.w / 2 && Math.abs(dz - k.z) <= k.l / 2) {
+      const t = clamp((dz - k.z + k.l / 2) / k.l, 0, 1);
+      // Rampe absolue : on compense la pente du plan pour que le tremplin monte vraiment
+      // depuis son pied (et forme une lèvre nette au-dessus du sol en contrebas).
+      const zStart = k.z - k.l / 2;
+      off += Math.max(0, -PARK_SLOPE_Z) * (dz - zStart) + k.h * Math.pow(t, 1.12);
+    }
+  }
+  return off;
+}
+
+/** Plan de base du park : pente régulière dans l'axe de la piste, sans dévers latéral. */
+const PARK_CENTER_Y = heightAt(SNOWPARK.cx, SNOWPARK.cz);
+const PARK_SLOPE_Z =
+  (heightAt(SNOWPARK.cx, SNOWPARK.cz + SNOWPARK.halfLen) - heightAt(SNOWPARK.cx, SNOWPARK.cz - SNOWPARK.halfLen)) /
+  (SNOWPARK.halfLen * 2);
+
+/** Fondu 0..1 entre le terrain naturel et la plateforme du park (1 dans l'emprise du pipe). */
+export function snowparkBlendAt(x: number, z: number): number {
+  const ax = Math.abs(x - SNOWPARK.cx);
+  const az = Math.abs(z - SNOWPARK.cz);
+  const bx = 1 - smoothstep(SNOWPARK.wallEdge + 0.35, SNOWPARK.wallEdge + 13, ax);
+  const bz = 1 - smoothstep(SNOWPARK.halfLen, SNOWPARK.halfLen + 13, az);
+  return bx * bz;
+}
+
+/** Hauteur du sol du park (physique et rendu) : plateforme lissée + profil du halfpipe et des kickers. */
+export function snowparkHeightAt(x: number, z: number): number {
+  const raw = heightAt(x, z);
+  const blend = snowparkBlendAt(x, z);
+  if (blend <= 0) return raw;
+  const plane = PARK_CENTER_Y + PARK_SLOPE_Z * (z - SNOWPARK.cz) + snowparkOffsetAt(x, z);
+  return raw + (plane - raw) * blend;
+}
+
+export function inSnowpark(x: number, z: number, margin = 0): boolean {
+  return Math.abs(x - SNOWPARK.cx) <= SNOWPARK.wallEdge + 8 + margin && Math.abs(z - SNOWPARK.cz) <= SNOWPARK.halfLen + 26 + margin;
 }
 
 function ringRoute(
@@ -179,16 +251,15 @@ function buildZones(): SportZone[] {
     const rx = 78;
     const rz = 46;
     const gates: Gate[] = [];
+    // Départ à l'ouest du circuit ; les portiques suivent la boucle dans l'ordre de passage.
+    const a0 = Math.PI;
     for (let i = 0; i < 8; i++) {
-      const a = -Math.PI / 2 + (i / 8) * Math.PI * 2;
+      const a = a0 + (i / 8) * Math.PI * 2;
       gates.push({ x: cx + Math.cos(a) * rx, z: cz + Math.sin(a) * rz, r: 12 });
     }
-    // Départ au sud du circuit, cap à l'est (sens anti-horaire depuis le point 0).
-    const a0 = Math.PI;
-    const sx = cx + Math.cos(a0) * rx;
-    const sz = cz + Math.sin(a0) * rz;
-    const gate0 = gates[0];
-    const yaw = Math.atan2(gate0.x - sx, gate0.z - sz);
+    const sx = gates[0].x;
+    const sz = gates[0].z;
+    const yaw = Math.atan2(-Math.sin(a0) * rx, Math.cos(a0) * rz);
     const slalomGates: Gate[] = [];
     for (let i = 0; i < 6; i++) {
       const t = i / 5;
@@ -217,7 +288,7 @@ function buildZones(): SportZone[] {
     const gates: Gate[] = [];
     for (let i = 0; i <= 6; i++) {
       const t = i / 6;
-      const x = -250 + 15 * t + Math.sin(t * Math.PI * 2.2) * 22;
+      const x = -244 + 12 * t + Math.sin(t * Math.PI * 2.2) * 14;
       const z = -120 + 620 * t;
       route.push({ x, z });
       if (i > 0) gates.push({ x, z, r: 9 });
@@ -255,16 +326,16 @@ function buildZones(): SportZone[] {
     const cx = LAKE.cx;
     const cz = LAKE.cz;
     const gates: Gate[] = [];
+    // Anneau : départ au point sud, sens anti-horaire (sud → ouest → nord → est).
+    const a0 = Math.PI / 2;
     for (let i = 0; i < 8; i++) {
-      const a = -Math.PI / 2 + (i / 8) * Math.PI * 2;
+      const a = a0 + (i / 8) * Math.PI * 2;
       gates.push({ x: cx + Math.cos(a) * 21, z: cz + Math.sin(a) * 13, r: 5.5 });
     }
     const slalomGates: Gate[] = [];
+    // Slalom : du sud (plot 1) vers le nord en zigzag.
     for (let i = 0; i < 6; i++) {
-      const t = i / 5;
-      const x = cx - 18 + t * 36;
-      const z = cz - 16 + t * 32;
-      slalomGates.push({ x, z, r: 4.2 });
+      slalomGates.push({ x: cx + (i % 2 === 0 ? -8 : 8), z: cz + 16 - i * 6.4, r: 4.2 });
     }
     zones.push({
       id: 'lac-glace',
@@ -275,7 +346,7 @@ function buildZones(): SportZone[] {
       description: 'Lac gelé au fond de la vallée : vitesse sur l’anneau ou slalom entre les plots.',
       icon: '⛸',
       color: '#67e8f9',
-      start: { x: cx, z: cz + 22, yaw: Math.PI },
+      start: { x: cx, z: cz + 24, yaw: Math.PI },
       center: { x: cx, z: cz },
       radius: LAKE.radius,
       iceY: LAKE.yAt(cz),
@@ -291,9 +362,14 @@ function buildZones(): SportZone[] {
     const baseY = heightAt(sx, sz);
     const holds: ClimbHold[] = [];
     const n = 16;
+    // La dalle est inclinée vers l'amont : les prises suivent sa face avant.
+    const tilt = -Math.atan2(6, 46);
     for (let i = 0; i < n; i++) {
-      const side = i % 2 === 1 ? 0 : (i / 2) % 2 < 1 ? 1 : -1;
-      holds.push({ x: sx + side * 1.6 + Math.sin(i * 1.3) * 0.5, y: 1.2 + (i / (n - 1)) * 46, z: sz - 0.4 * i, side });
+      const side = i % 2 === 1 ? 0 : Math.floor(i / 2) % 2 === 0 ? 1 : -1;
+      const hy = 1.3 + (i / (n - 1)) * 45.4;
+      const localZ = 0.7;
+      const wz = sz + Math.sin(tilt) * hy + Math.cos(tilt) * localZ;
+      holds.push({ x: sx + side * 1.85 + Math.sin(i * 1.3) * 0.45, y: hy, z: wz, side });
     }
     zones.push({
       id: 'voie-cristaux',
@@ -304,7 +380,7 @@ function buildZones(): SportZone[] {
       description: 'Paroi rocheuse équipée de 16 prises : grimpe jusqu’au sommet de la voie, piolet et baudrier sur le dos.',
       icon: '🧗',
       color: '#fb7185',
-      start: { x: sx, z: sz - 3.2, yaw: Math.PI },
+      start: { x: sx, z: sz + 4.2, yaw: Math.PI },
       center: { x: sx, z: sz },
       radius: 24,
       baseY,
@@ -315,20 +391,20 @@ function buildZones(): SportZone[] {
 
   // 7. Snowpark des Arolles : halfpipe et modules freestyle.
   {
-    const cx = -280;
-    const cz = 360;
+    const cx = SNOWPARK.cx;
+    const cz = SNOWPARK.cz;
     zones.push({
       id: 'snowpark-arolles',
       discipline: 'snowboard',
       kind: 'snowpark',
       name: 'Snowpark des Arolles',
       short: 'SNOWPARK',
-      description: 'Halfpipe et modules : snowboard, sauts et figures. Corps de profil, planche large.',
+      description: 'Halfpipe et tremplins jouables : descends l’axe, saute les kickers et enchaîne les 360°.',
       icon: '🏂',
       color: '#818cf8',
-      start: { x: -280, z: 306, yaw: 0 },
+      start: { x: cx, z: cz - 56, yaw: 0 },
       center: { x: cx, z: cz },
-      radius: 48,
+      radius: 56,
     });
   }
 
@@ -345,10 +421,34 @@ export function zoneForDiscipline(id: DisciplineId): SportZone | null {
   return ZONES.find((z) => z.discipline === id) ?? null;
 }
 
+function distToPolyline(x: number, z: number, pts: readonly { x: number; z: number }[]): number {
+  let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len2 = dx * dx + dz * dz || 1;
+    const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0, 1);
+    best = Math.min(best, Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t)));
+  }
+  return best;
+}
+
+/** Distance d'un point au tracé de la zone (corridor pour le sentier VTT, rayon sinon). */
+export function zoneDistance(zone: SportZone, x: number, z: number): number {
+  if (zone.kind === 'trail') {
+    const pts = [zone.start, ...(zone.gates ?? [])];
+    return Math.min(distToPolyline(x, z, pts), Math.hypot(x - zone.start.x, z - zone.start.z));
+  }
+  return Math.hypot(x - zone.center.x, z - zone.center.z);
+}
+
 export function zoneAt(x: number, z: number, margin = 8): SportZone | null {
   for (const zone of ZONES) {
     if (zone.kind === 'air') continue;
-    if (Math.hypot(x - zone.center.x, z - zone.center.z) <= zone.radius + margin) return zone;
+    const limit = zone.kind === 'trail' ? 26 + margin : zone.radius + margin;
+    if (zoneDistance(zone, x, z) <= limit) return zone;
   }
   return null;
 }
@@ -479,7 +579,7 @@ export const ACTIVITIES: readonly ActivityDef[] = [
   // VTT
   {
     id: 'vtt-descente', discipline: 'mountainbike', zoneId: 'vtt-sentier', kind: 'rails',
-    name: 'Descente VTT des Arolles', objective: 'Suivre le sentier et franchir les 6 checkpoints.', icon: '🚵',
+    name: 'Descente VTT', objective: 'Suivre le sentier et franchir les 6 checkpoints.', icon: '🚵',
     target: 6, timeLimit: 110, lowerIsBetter: true, thresholds: { bronze: 100, silver: 76, gold: 60 }, rewardXp: 200, rewardCredits: 140, level: 2,
   },
   {
@@ -515,6 +615,14 @@ export const ACTIVITY_BY_ID: Record<string, ActivityDef> = Object.fromEntries(AC
 
 export function activitiesForDiscipline(id: DisciplineId): ActivityDef[] {
   return ACTIVITIES.filter((a) => a.discipline === id);
+}
+
+export function activitiesForZone(zoneId: string): ActivityDef[] {
+  return ACTIVITIES.filter((a) => a.zoneId === zoneId);
+}
+
+export function primaryActivityForZone(zoneId: string): ActivityDef | null {
+  return ACTIVITIES.find((a) => a.zoneId === zoneId) ?? null;
 }
 
 // ── Médailles & classements ──────────────────────────────────────────────────
@@ -562,37 +670,22 @@ export interface LeaderboardEntry {
 export interface Leaderboard {
   entries: LeaderboardEntry[];
   rank: number | null;
+  /** Mention affichée à l'écran : aucun classement en ligne n'existe. */
+  note: string;
 }
 
-const LOCAL_RIVALS = [
-  'Léa Morand · ESF Valmont',
-  'Hugo Perret · Club des Arolles',
-  'Nina Favre · Cristaux Ride',
-  'Tom Balmat · Team Dent',
-  'Zoé Ravanel · Freeride 74',
-];
+export const LOCAL_RECORDS_NOTE =
+  'Aucun classement en ligne : seuls vos records personnels, enregistrés sur cet appareil, sont affichés.';
 
-/** Classement local (temps de référence du club + meilleur joueur). */
+/**
+ * Records locaux honnêtes : une seule entrée réelle (le meilleur résultat du joueur).
+ * Aucun rival fictif, aucun serveur, aucun autre joueur.
+ */
 export function localLeaderboard(def: ActivityDef, playerBest: ActivityResult | null): Leaderboard {
-  const base = def.thresholds.silver;
-  const gold = def.thresholds.gold;
-  const spreads = [0.1, 0.04, -0.06, -0.16, -0.3];
-  const rivals: LeaderboardEntry[] = LOCAL_RIVALS.map((name, i) => {
-    let value: number;
-    if (def.lowerIsBetter) {
-      value = Math.max(base * 0.45, base + (base - gold) * spreads[i]);
-    } else {
-      value = clamp(gold + (gold - base) * (0.35 - spreads[i]), 0, 1.05);
-    }
-    return { name, value, isPlayer: false };
-  });
-  const entries = [...rivals];
-  if (playerBest) {
-    entries.push({ name: 'Vous', value: def.lowerIsBetter ? playerBest.time : playerBest.score, isPlayer: true });
-  }
-  entries.sort((a, b) => (def.lowerIsBetter ? a.value - b.value : b.value - a.value));
-  const idx = entries.findIndex((e) => e.isPlayer);
-  return { entries, rank: idx >= 0 ? idx + 1 : null };
+  const entries: LeaderboardEntry[] = playerBest
+    ? [{ name: 'Vous', value: def.lowerIsBetter ? playerBest.time : playerBest.score, isPlayer: true }]
+    : [];
+  return { entries, rank: playerBest ? 1 : null, note: LOCAL_RECORDS_NOTE };
 }
 
 // ── Séries d'objectifs par discipline ────────────────────────────────────────

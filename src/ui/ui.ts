@@ -73,7 +73,6 @@ export interface FinishActivityData {
   isRecord: boolean;
   newMedal: boolean;
   firstCompletion: boolean;
-  rank: number | null;
   rewards: string[];
 }
 
@@ -143,10 +142,6 @@ function scoreLabel(def: ActivityDef, score: number): string {
 
 function activityValue(def: ActivityDef, time: number, score: number): string {
   return def.lowerIsBetter ? formatTime(time) : scoreLabel(def, score);
-}
-
-function ordinal(rank: number): string {
-  return rank === 1 ? '1er' : `${rank}e`;
 }
 
 export class GameUI {
@@ -247,6 +242,11 @@ export class GameUI {
       e.preventDefault();
       e.stopPropagation();
       this.handlers.onInteract();
+    });
+    el<HTMLButtonElement>('btn-touch-camera').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.handlers.onCamera();
     });
     el<HTMLButtonElement>('hud-gps-chip').addEventListener('click', () => this.handlers.onMap());
 
@@ -578,7 +578,7 @@ export class GameUI {
     }).join('');
     el('progress-series').innerHTML = seriesHtml;
 
-    // Activités : lancement, records, médailles, classement local.
+    // Activités : lancement, records personnels et médailles (aucun rival fictif).
     const activitiesHtml = DISCIPLINE_ORDER.map((id) => {
       const spec = DISCIPLINES[id];
       const defs = ACTIVITIES.filter((a) => a.discipline === id);
@@ -590,9 +590,8 @@ export class GameUI {
           const medalHtml = rec?.medal ? `<span class="act-medal medal-${rec.medal}">${MEDAL_ICON[rec.medal]} ${MEDAL_LABEL[rec.medal]}</span>` : '';
           const lb = localLeaderboard(def, done ? { time: rec!.time, score: rec!.score, completed: true } : null);
           const lbRows = lb.entries
-            .map((e, i) => `<li class="${e.isPlayer ? 'me' : ''}"><span>${i + 1}. ${escapeHtml(e.name)}</span><b>${e.isPlayer ? def.lowerIsBetter ? formatTime(e.value) : scoreLabel(def, e.value) : def.lowerIsBetter ? formatTime(e.value) : scoreLabel(def, e.value)}</b></li>`)
+            .map((e) => `<li class="${e.isPlayer ? 'me' : ''}"><span>${escapeHtml(e.name)}</span><b>${def.lowerIsBetter ? formatTime(e.value) : scoreLabel(def, e.value)}</b></li>`)
             .join('');
-          const rankTxt = lb.rank ? ` · ${ordinal(lb.rank)} / ${lb.entries.length}` : '';
           return `<div class="act-row${done ? ' done' : ''}">
             <div class="act-icon">${def.icon}</div>
             <div class="act-body">
@@ -601,11 +600,12 @@ export class GameUI {
               <div class="act-meta">
                 <span>Record : <b>${best}</b></span>
                 ${medalHtml}
-                <span class="act-rank">Rang local${rankTxt}</span>
+                <span class="act-rank">${done ? 'Record local' : 'Pas encore de record'}</span>
               </div>
               <details class="lb-details">
-                <summary>Classement local (${lb.entries.length} participants)</summary>
-                <ol>${lbRows}</ol>
+                <summary>Records locaux (${lb.entries.length})</summary>
+                ${lbRows ? `<ol>${lbRows}</ol>` : '<p class="lb-empty">Aucun record enregistré sur cet appareil.</p>'}
+                <p class="lb-note">${escapeHtml(lb.note)}</p>
               </details>
             </div>
             <button class="btn ${done ? 'btn-glass' : 'btn-primary'} btn-mini act-go" type="button" data-activity="${def.id}">${done ? 'Refaire' : 'Lancer'}</button>
@@ -689,12 +689,10 @@ export class GameUI {
     }
     const notes: Record<GraphicsPreset, string> = {
       auto: 'Auto : mode faible sur téléphone et écran tactile compact, qualité élevée sur ordinateur.',
-      low: 'Faible : définition réduite, ombres légères, moins d’effets. Recommandé pour les téléphones modestes.',
-      medium: 'Moyen : bon équilibre entre netteté et fluidité. Sans MSAA, définition limitée à 1,25×.',
-      high: 'Élevé : pleine définition (1,5× max), ombres 2048, MSAA et bloom complet.',
+      low: 'Faible : définition 1×, relief allégé, sans ombres ni bloom, neige moins dense. Recommandé pour les téléphones modestes.',
+      medium: 'Moyen : relief détaillé, ombres 1024, bloom et étalonnage modérés, définition 1,15×.',
+      high: 'Élevé : relief détaillé, ombres 2048, bloom et étalonnage complets, définition 1,3×.',
     };
-    const suffix = ' Le relief et la végétation complets s’appliquent au prochain chargement.';
-    for (const key of Object.keys(notes) as GraphicsPreset[]) notes[key] += suffix;
     const override = forcedTier ? ` Paramètre d’URL actif : qualité « ${forcedTier === 'low' ? 'faible' : forcedTier === 'medium' ? 'moyenne' : 'élevée'} » imposée pour cette session.` : '';
     el('settings-quality-note').textContent = notes[s.quality] + override;
     const sens = el<HTMLInputElement>('setting-sensitivity');
@@ -1038,26 +1036,27 @@ export class GameUI {
     el('finish-time-label').textContent = def.lowerIsBetter ? 'TEMPS' : def.kind === 'landing' ? 'PRÉCISION' : 'VITESSE MAX';
     el('finish-s1-label').textContent = 'MÉDAILLE';
     el('finish-s2-label').textContent = def.lowerIsBetter ? 'MEILLEUR TEMPS' : def.kind === 'landing' ? 'MEILLEURE PRÉCISION' : 'MEILLEURE VITESSE';
-    el('finish-s3-label').textContent = 'RANG LOCAL';
+    el('finish-s3-label').textContent = 'RECORD LOCAL';
     el('finish-time').textContent = def.lowerIsBetter ? formatTime(data.time) : scoreLabel(def, data.score);
     el('finish-max').textContent = success ? (data.medal ? `${MEDAL_ICON[data.medal]} ${MEDAL_LABEL[data.medal]}` : 'Réussi') : '—';
     const hasBest = data.bestTime !== null && data.bestScore !== null && (data.bestTime > 0 || data.bestScore > 0 || def.lowerIsBetter);
     el('finish-crashes').textContent = hasBest ? activityValue(def, data.bestTime ?? 0, data.bestScore ?? 0) : '—';
-    el('finish-best').textContent = data.rank ? `${ordinal(data.rank)} / 6` : '—';
+    el('finish-best').textContent = data.isRecord ? 'Nouveau record' : hasBest ? 'Record conservé' : '—';
     const record = el('finish-record');
     record.classList.toggle('hidden', !(data.isRecord && success));
     record.textContent = data.isRecord ? 'Nouveau record' : 'Record à battre';
     this.setFinishRewards(data.rewards);
     const box = el('finish-activity');
     box.classList.remove('hidden');
-    const rankTxt = data.rank ? `Rang local : ${ordinal(data.rank)} / 6` : 'Classement local : non classé';
+    const recordTxt = !success ? 'Aucun nouveau record' : data.isRecord ? 'Nouveau record local' : 'Record local conservé';
     box.innerHTML = `<p class="finish-activity-objective">${def.icon} ${escapeHtml(def.objective)}</p>
       <div class="finish-activity-tags">
-        <span>${rankTxt}</span>
+        <span>${recordTxt}</span>
         ${data.newMedal ? '<span class="good">Nouvelle médaille</span>' : ''}
         ${data.firstCompletion ? '<span class="good">Première réussite</span>' : ''}
         ${!success && data.reason ? `<span class="warn">${escapeHtml(data.reason)}</span>` : ''}
-      </div>`;
+      </div>
+      <p class="finish-lb-note">Aucun classement en ligne : seuls vos records personnels, enregistrés sur cet appareil, sont affichés.</p>`;
     el('btn-replay').textContent = 'Refaire le défi';
     el('btn-finish-continue').textContent = 'Continuer en libre';
   }

@@ -72,7 +72,7 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: min(300px, calc(100vw - 56px));
+  width: min(356px, calc(100vw - 56px));
   padding: 9px 13px 10px 10px;
   border-radius: 15px;
   background: linear-gradient(150deg, rgba(8, 23, 39, 0.78), rgba(6, 17, 30, 0.55));
@@ -131,8 +131,10 @@ body {
 }
 
 .hud-activity-top b {
+  flex: 1;
+  min-width: 0;
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1.1;
@@ -958,5 +960,169 @@ body {
   .finish-menu-link {
     margin-top: 4px;
     font-size: 10px;
+  }
+}
+
+/* ── Lot 4 : commandes tactiles en grille (caméra, sport, repli, saut) ─────── */
+.touch-buttons {
+  display: grid !important;
+  grid-template-columns: max-content max-content;
+  grid-template-rows: max-content max-content;
+  grid-template-areas:
+    'cam sport'
+    'recover jump';
+  align-items: end;
+  justify-items: start;
+  flex-direction: row;
+}
+#btn-touch-camera { grid-area: cam; }
+#btn-touch-discipline { grid-area: sport; }
+#btn-touch-recover { grid-area: recover; }
+#btn-touch-jump { grid-area: jump; justify-self: end; align-self: end; }
+#btn-touch-camera span,
+#btn-touch-discipline span,
+#btn-touch-recover span { line-height: 1.05; text-align: center; }
+body.joystick-right .touch-buttons { align-items: end; }
+
+/* ── Lot 4 : records locaux honnêtes ──────────────────────────────────────── */
+.lb-note {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #9fb6cc;
+}
+.lb-empty {
+  margin: 6px 0 0;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(4, 14, 24, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #9fb6cc;
+  font-size: 11px;
+}
+#progress-lb-note {
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(125, 211, 252, 0.22);
+  color: #bfe4fb;
+}
+.finish-lb-note {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #9fb6cc;
+}
+
+/* ── Lot 4 : lancement d'activité depuis la carte ─────────────────────────── */
+.map-activity-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 7px 0 4px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #9fb6cc;
+}
+.map-activity-pick select {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(6, 18, 31, 0.85);
+  color: #eef6ff;
+  font: 700 12px var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.map-launch-hint {
+  margin: 5px 0 7px !important;
+  font-size: 11.5px !important;
+  line-height: 1.38;
+  color: #cfe2f4 !important;
+}
+.map-launch-hint b {
+  display: inline !important;
+  color: #fff !important;
+  font-size: 11.5px !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+}
+.map-info-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.map-info-actions .map-launch-btn {
+  flex: 1 1 100%;
+  height: 40px !important;
+  font-size: 12.5px !important;
+  box-shadow: 0 10px 24px rgba(255, 90, 31, 0.32);
+}
+
+/* ── Lot 4 : HUD téléphone portrait — carte de piste sous les boutons, à gauche de la mini-carte ── */
+@media (max-width: 600px) and (orientation: portrait) {
+  .trail-card {
+    top: calc(59px + var(--safe-t));
+    left: calc(13px + var(--safe-l));
+    max-width: calc(100% - 136px);
+    gap: 8px;
+    padding: 7px 10px 7px 8px;
+  }
+  .trail-card .trail-badge {
+    width: 33px;
+    height: 33px;
+    font-size: 19px;
+  }
+  .trail-kicker {
+    font-size: 8px;
+    letter-spacing: 0.1em;
+  }
+  .trail-name {
+    margin: 1px 0 5px;
+    font-size: 18px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .trail-progress-track {
+    width: clamp(58px, 21vw, 118px);
+  }
+  .hud-status {
+    top: calc(131px + var(--safe-t));
+    left: calc(13px + var(--safe-l));
+    gap: 5px;
+  }
+  .hud-status .hud-chip {
+    height: 26px;
+  }
+  .hud-activity {
+    top: calc(196px + var(--safe-t));
+    left: calc(13px + var(--safe-l));
+    width: min(304px, calc(100% - 132px));
+    padding: 6px 10px 7px 8px;
+  }
+  .hud-activity-top b {
+    font-size: 14px;
+  }
+  .hud-activity-task {
+    font-size: 11px;
+  }
+  .prompt {
+    top: calc(196px + var(--safe-t));
+    left: calc(13px + var(--safe-l));
+    max-width: calc(100% - 136px);
+  }
+  body:has(#hud-activity:not(.hidden)) .prompt {
+    top: calc(278px + var(--safe-t));
+  }
+}
+
+@media (max-width: 370px) and (orientation: portrait) {
+  .hud-status #hud-weather-chip {
+    display: none;
   }
 }
