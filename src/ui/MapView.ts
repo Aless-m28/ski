@@ -76,6 +76,8 @@ export class MapView {
   private dests: MapDest[] = [];
   private hoverId: string | null = null;
   private hoverPoint: { x: number; z: number } | null = null;
+  /** Emprises (coordonnees carte) des libelles deja dessines : evite les chevauchements. */
+  private labelBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
   private selectedId: string | null = null;
   private filter = '';
   trails: TrailDef[] = [];
@@ -910,6 +912,11 @@ export class MapView {
       const lx = clamp(p.x + r + 10 / z, vr.x0 + padX + 2, Math.max(vr.x0 + padX + 2, vr.x1 - w - padX * 3));
       let ly = p.y - 2 / z;
       if (ly < vr.y0 + 12 / z) ly = vr.y0 + 12 / z;
+      // Lisibilite en zoom : un libelle ordinaire qui chevauche un libelle deja pose est masque.
+      if (!big && !this.claimLabelBox(lx - padX, ly - 11 / z, lx + w + padX, ly + 10 / z)) {
+        ctx.restore();
+        return;
+      }
       ctx.fillStyle = 'rgba(8, 16, 32, 0.86)';
       ctx.beginPath();
       ctx.roundRect(lx - padX, ly - 11 / z, w + padX * 2, 20 / z, 6 / z);
@@ -927,6 +934,15 @@ export class MapView {
 
   private ensureTrailLayer(): void {
     ensureTrailLayer(this);
+  }
+
+  /** Vrai si la boite ne chevauche aucun libelle deja place (et la reserve si libre). */
+  private claimLabelBox(x0: number, y0: number, x1: number, y1: number): boolean {
+    for (const b of this.labelBoxes) {
+      if (x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0) return false;
+    }
+    this.labelBoxes.push({ x0, y0, x1, y1 });
+    return true;
   }
 
   private draw(): void {
@@ -952,9 +968,11 @@ export class MapView {
     if (this.trailLayer) ctx.drawImage(this.trailLayer, 0, 0);
 
     // Noms des pistes visibles une fois zoome (niveau de detail).
+    // Les libelles qui se chevauchent sont masques (priorite a la lisibilite).
+    this.labelBoxes = [];
     if (this.layers.trails && z >= 3) {
       ctx.save();
-      ctx.font = `600 ${10.5 / z}px system-ui, sans-serif`;
+      ctx.font = `600 ${11 / z}px system-ui, sans-serif`;
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       ctx.lineWidth = 3 / z;
@@ -968,6 +986,8 @@ export class MapView {
         const my = ((mid.z + WORLD.half) / WORLD.size) * MAP_SIZE;
         if (mx < vr.x0 || mx > vr.x1 || my < vr.y0 || my > vr.y1) continue;
         const label = `${t.number} · ${t.name}`;
+        const w = ctx.measureText(label).width;
+        if (!this.claimLabelBox(mx - 1 / z, my - 11 / z, mx + w + 5 / z, my + 1 / z)) continue;
         ctx.strokeText(label, mx + 4 / z, my - 5 / z);
         ctx.fillText(label, mx + 4 / z, my - 5 / z);
       }
@@ -1087,6 +1107,6 @@ export class MapView {
       this.posEl.textContent = `${m.massif} · ${Math.round(m.altitude).toLocaleString('fr-FR')} m · X ${Math.round(m.x)} / Z ${Math.round(m.z)}`;
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (this.zoomValEl) this.zoomValEl.textContent = `×${z.toFixed(1)}`;
+    if (this.zoomValEl) this.zoomValEl.textContent = `×${z.toFixed(2)}`;
   }
 }
