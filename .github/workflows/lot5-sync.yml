@@ -21,4 +21,4 @@ jobs:
       - name: Sync files
         run: rsync -a --delete --exclude .git --exclude .github --exclude shots /tmp/lot5/ ./
       - name: Commit and push
-        run: git config user.name "Aless-m28" && git config user.email "malessio869@gmail.com" && git add -A && git commit -m "Lot 5 : parapente, escalade, performance et finitions" -m "Thermiques porteurs et vent lisible, escalade a prises au choix et chutes reelles, HUD vent, cout graphique reduit, resolution adaptative, 320 px, README et 80 tests." && git push origin HEAD:main
+        run: git config user.name "Aless-m28" && git config user.email "malessio869@gmail.com" && git add -A && git commit -m "Lot 5 - parapente, escalade, performance et finitions" -m "Thermiques porteurs et vent lisible, escalade a prises au choix et chutes reelles, HUD vent, cout graphique reduit, resolution adaptative, 320 px, README et 80 tests." && git push origin HEAD:main
