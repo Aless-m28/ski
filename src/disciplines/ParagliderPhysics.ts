@@ -421,10 +421,9 @@ export class ParagliderPhysics implements Controller<ParagliderState> {
     const vy = avy / v;
     const vz = avz / v;
 
-    // Virage.
+    // Virage : le pilote incline la voile, la portance inclinee fait tourner la trajectoire.
+    // (Le cap est ensuite aligne sur la vitesse reelle : la voile ne glisse pas en crabe.)
     s.bank = damp(s.bank, steerIn * 0.6, PG.bankRate, dt);
-    const turnRate = (0.6 + 0.25 * clamp(v / 10, 0, 1.4)) * s.deploy;
-    s.yaw = wrapAngle(s.yaw - steerIn * turnRate * dt);
 
     // Portance et trainee.
     const Cl = 1.25 + 1.0 * s.alpha;
@@ -473,6 +472,10 @@ export class ParagliderPhysics implements Controller<ParagliderState> {
     s.pos.x = clamp(s.pos.x + s.vel.x * dt, -LIMIT, LIMIT);
     s.pos.z = clamp(s.pos.z + s.vel.z * dt, -LIMIT, LIMIT);
     s.pos.y += s.vel.y * dt;
+    {
+      const hsTurn = Math.hypot(s.vel.x, s.vel.z);
+      if (hsTurn > 1.5) s.yaw = Math.atan2(s.vel.x, s.vel.z);
+    }
 
     const vg = Math.hypot(s.vel.x, s.vel.y, s.vel.z);
     const hsp = Math.hypot(s.vel.x, s.vel.z);

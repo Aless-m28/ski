@@ -7,7 +7,7 @@ import type { Controller, PlayerInput, RigState, StepContext } from './types';
 /**
  * Physique de la luge : glissement sur patins, faible accroche laterale,
  * braquage progressif, freinage des pieds, petits sauts, chutes sur obstacles.
- * Ne glisse jamais sur le plat.
+ * Sur le plat, la luge ne glisse pas toute seule ; elle repart si on pousse avec les mains.
  */
 
 export type SledMode = 'ground' | 'air' | 'crashed';
@@ -427,7 +427,8 @@ export class SledPhysics implements Controller<SledState> {
 
       // 8. Jamais de glisse sur le plat.
       const stopAngle = Math.atan(fricBase * 0.95);
-      if (s.slopeAngle < stopAngle && Math.hypot(vf, vl) < 1.3) {
+      // En poussant avec les mains (avance) la luge repart de l'arret sur le plat.
+      if (!input.forward && s.slopeAngle < stopAngle && Math.hypot(vf, vl) < 1.3) {
         vf = 0;
         vl = 0;
       }
