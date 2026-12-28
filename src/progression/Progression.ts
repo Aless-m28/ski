@@ -168,7 +168,7 @@ export interface ObjectiveDef {
   rewardXp: number;
 }
 
-const DAILY_POOL: ObjectiveDef[] = [
+export const DAILY_POOL: ObjectiveDef[] = [
   { id: 'd-trails', scope: 'daily', name: 'Descendre 3 pistes différentes', metric: 'trails', target: 3, rewardCredits: 60, rewardXp: 40 },
   { id: 'd-jumps', scope: 'daily', name: 'Réussir 5 sauts', metric: 'jumps', target: 5, rewardCredits: 50, rewardXp: 35 },
   { id: 'd-activity', scope: 'daily', name: 'Réussir 1 activité', metric: 'activities', target: 1, rewardCredits: 80, rewardXp: 50 },
@@ -177,9 +177,14 @@ const DAILY_POOL: ObjectiveDef[] = [
   { id: 'd-credits', scope: 'daily', name: 'Gagner 150 crédits', metric: 'credits', target: 150, rewardCredits: 50, rewardXp: 35 },
   { id: 'd-vtt', scope: 'daily', name: 'Réussir 1 activité VTT', metric: 'vtt', target: 1, rewardCredits: 70, rewardXp: 45 },
   { id: 'd-glisse', scope: 'daily', name: 'Réussir 1 activité de glisse (patinage ou speed riding)', metric: 'glisse', target: 1, rewardCredits: 70, rewardXp: 45 },
+  { id: 'd-trails5', scope: 'daily', name: 'Descendre 5 pistes', metric: 'trails', target: 5, rewardCredits: 70, rewardXp: 45 },
+  { id: 'd-distance4k', scope: 'daily', name: 'Parcourir 4 000 m', metric: 'distance', target: 4000, rewardCredits: 70, rewardXp: 45 },
+  { id: 'd-credits80', scope: 'daily', name: 'Gagner 80 crédits', metric: 'credits', target: 80, rewardCredits: 40, rewardXp: 25 },
+  { id: 'd-activity2', scope: 'daily', name: 'Réussir 2 activités', metric: 'activities', target: 2, rewardCredits: 110, rewardXp: 70 },
+  { id: 'd-montagne', scope: 'daily', name: 'Réussir 1 activité VTT, glace ou montagne', metric: 'montagne', target: 1, rewardCredits: 60, rewardXp: 40 },
 ];
 
-const WEEKLY_POOL: ObjectiveDef[] = [
+export const WEEKLY_POOL: ObjectiveDef[] = [
   { id: 'w-trails', scope: 'weekly', name: 'Descendre 20 pistes', metric: 'trails', target: 20, rewardCredits: 300, rewardXp: 180 },
   { id: 'w-activities', scope: 'weekly', name: 'Réussir 5 activités', metric: 'activities', target: 5, rewardCredits: 350, rewardXp: 200 },
   { id: 'w-lifts', scope: 'weekly', name: 'Emprunter 8 remontées', metric: 'lifts', target: 8, rewardCredits: 150, rewardXp: 100 },
@@ -187,6 +192,10 @@ const WEEKLY_POOL: ObjectiveDef[] = [
   { id: 'w-jumps', scope: 'weekly', name: 'Réussir 25 sauts', metric: 'jumps', target: 25, rewardCredits: 200, rewardXp: 120 },
   { id: 'w-summits', scope: 'weekly', name: 'Se poser sur 1 sommet', metric: 'summits', target: 1, rewardCredits: 300, rewardXp: 200 },
   { id: 'w-montagne', scope: 'weekly', name: 'Réussir 3 activités VTT, glace ou montagne', metric: 'montagne', target: 3, rewardCredits: 300, rewardXp: 180 },
+  { id: 'w-activities10', scope: 'weekly', name: 'Réussir 10 activités', metric: 'activities', target: 10, rewardCredits: 550, rewardXp: 320 },
+  { id: 'w-trails40', scope: 'weekly', name: 'Descendre 40 pistes', metric: 'trails', target: 40, rewardCredits: 450, rewardXp: 260 },
+  { id: 'w-distance30k', scope: 'weekly', name: 'Parcourir 30 000 m', metric: 'distance', target: 30000, rewardCredits: 450, rewardXp: 260 },
+  { id: 'w-credits600', scope: 'weekly', name: 'Gagner 600 crédits', metric: 'credits', target: 600, rewardCredits: 200, rewardXp: 150 },
 ];
 
 const OBJECTIVE_BY_ID: Record<string, ObjectiveDef> = Object.fromEntries([...DAILY_POOL, ...WEEKLY_POOL].map((o) => [o.id, o]));
@@ -239,10 +248,31 @@ export interface TrailStat {
   runs: number;
 }
 
+/** Medaille d'une activite : bronze = terminee, argent / or selon la performance. */
+export type Medal = 'bronze' | 'argent' | 'or';
+
+export const MEDAL_LABEL: Record<Medal, string> = { bronze: 'Bronze', argent: 'Argent', or: 'Or' };
+export const MEDAL_RANK: Record<Medal, number> = { bronze: 1, argent: 2, or: 3 };
+
+/** Seuils de medaille : or si performance >= 60 %, argent >= 35 %, sinon bronze. */
+export function medalForPerf(perf: number): Medal {
+  const p = Math.min(1, Math.max(0, perf));
+  return p >= 0.6 ? 'or' : p >= 0.35 ? 'argent' : 'bronze';
+}
+
+/** Entree du classement local d'une activite (top 10 conserve). */
+export interface BoardEntry {
+  time: number;
+  perf: number;
+  day: string;
+}
+
 export interface ActivityRecord {
   /** Meilleur temps (s) ; 0 si jamais termine. */
   bestTime: number;
   completions: number;
+  /** Meilleure medaille obtenue. */
+  medal?: Medal;
 }
 
 export interface ObjState {
@@ -270,6 +300,10 @@ export interface SaveData {
   look: { owned: string[]; equipped: Record<string, string> };
   objectives: { day: string; week: string; daily: ObjState[]; weekly: ObjState[] };
   totals: { creditsEarned: number; xpEarned: number };
+  /** Classements locaux : activite -> top 10 des temps. */
+  boards: Record<string, BoardEntry[]>;
+  /** Recompenses de collection deja versees (id). */
+  claimed: string[];
 }
 
 export function emptySave(): SaveData {
@@ -288,6 +322,8 @@ export function emptySave(): SaveData {
     stats: { jumps: 0, crashes: 0, rides: 0, trailRuns: 0, distance: 0 },
     look: { owned: [], equipped: defaultLookEquipped() },
     objectives: { day: '', week: '', daily: [], weekly: [] },
+    boards: {},
+    claimed: [],
     totals: { creditsEarned: 0, xpEarned: 0 },
   };
 }
@@ -320,9 +356,24 @@ export function migrateSave(raw: unknown, legacy?: LegacyProgress | null): SaveD
     if (src.records && typeof src.records === 'object') {
       for (const [k, v] of Object.entries(src.records as Record<string, unknown>)) {
         const r = (v ?? {}) as Partial<ActivityRecord>;
-        if (r && typeof r === 'object') base.records[k] = { bestTime: Math.max(0, num(r.bestTime)), completions: Math.max(0, Math.floor(num(r.completions))) };
+        if (r && typeof r === 'object') {
+          const rec: ActivityRecord = { bestTime: Math.max(0, num(r.bestTime)), completions: Math.max(0, Math.floor(num(r.completions))) };
+          if (r.medal === 'or' || r.medal === 'argent' || r.medal === 'bronze') rec.medal = r.medal;
+          base.records[k] = rec;
+        }
       }
     }
+    if (src.boards && typeof src.boards === 'object') {
+      for (const [k, v] of Object.entries(src.boards as Record<string, unknown>)) {
+        if (!Array.isArray(v)) continue;
+        base.boards[k] = v
+          .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && Number.isFinite((x as Record<string, unknown>).time))
+          .map((x) => ({ time: Math.max(0, num(x.time)), perf: Math.min(1, Math.max(0, num(x.perf))), day: typeof x.day === 'string' ? x.day : '' }))
+          .sort((a, b) => a.time - b.time)
+          .slice(0, 10);
+      }
+    }
+    base.claimed = strArray(src.claimed);
     if (src.trails && typeof src.trails === 'object') {
       for (const [k, v] of Object.entries(src.trails as Record<string, unknown>)) {
         const r = (v ?? {}) as Partial<TrailStat>;
@@ -404,6 +455,32 @@ export interface Totals {
   records: number;
 }
 
+export type CollectionKind = 'trails' | 'lifts' | 'summits' | 'activities' | 'gold';
+
+export interface CollectionRewardDef {
+  id: string;
+  name: string;
+  kind: CollectionKind;
+  need: number;
+  credits: number;
+  xp: number;
+}
+
+/** Recompenses de collection : versees une seule fois quand le seuil est atteint. */
+export const COLLECTION_REWARDS: CollectionRewardDef[] = [
+  { id: 'trails-50', name: '50 pistes parcourues', kind: 'trails', need: 50, credits: 200, xp: 150 },
+  { id: 'trails-150', name: '150 pistes parcourues', kind: 'trails', need: 150, credits: 500, xp: 300 },
+  { id: 'trails-268', name: 'Toutes les pistes (268)', kind: 'trails', need: 268, credits: 1000, xp: 600 },
+  { id: 'lifts-7', name: 'Toutes les remontées (7)', kind: 'lifts', need: 7, credits: 250, xp: 150 },
+  { id: 'summits-8', name: 'Tous les sommets (8)', kind: 'summits', need: 8, credits: 400, xp: 250 },
+  { id: 'activities-10', name: '10 activités terminées', kind: 'activities', need: 10, credits: 300, xp: 200 },
+  { id: 'activities-20', name: '20 activités terminées', kind: 'activities', need: 20, credits: 600, xp: 350 },
+  { id: 'activities-30', name: 'Les 30 activités terminées', kind: 'activities', need: 30, credits: 1200, xp: 700 },
+  { id: 'gold-10', name: '10 médailles d’or', kind: 'gold', need: 10, credits: 400, xp: 250 },
+  { id: 'gold-20', name: '20 médailles d’or', kind: 'gold', need: 20, credits: 800, xp: 450 },
+  { id: 'gold-30', name: '30 médailles d’or', kind: 'gold', need: 30, credits: 1500, xp: 900 },
+];
+
 export interface CollectionLine {
   id: string;
   name: string;
@@ -418,6 +495,12 @@ export interface FinishResult {
   xp: number;
   isRecord: boolean;
   first: boolean;
+  /** Medaille de cette reussite. */
+  medal: Medal;
+  /** Vrai si c'est la meilleure medaille jamais obtenue sur cette activite. */
+  newMedal: boolean;
+  /** Rang dans le classement local (1..10), 0 si hors du top 10. */
+  boardRank: number;
 }
 
 export interface TrackResult {
@@ -529,10 +612,22 @@ export class Progress {
     const recordBonus = !first && isRecord ? Math.round(base * 0.5) : 0;
     const credits = base + recordBonus;
     const xp = 60 + Math.round(credits * 0.6) + (isRecord ? 20 : 0);
+    const medal = medalForPerf(p);
+    const prevMedal = rec.medal;
+    const bestMedal: Medal = !prevMedal || MEDAL_RANK[medal] > MEDAL_RANK[prevMedal] ? medal : prevMedal;
+    const t = Math.round(time * 100) / 100;
     this.data.records[def.id] = {
-      bestTime: isRecord ? Math.round(time * 100) / 100 : rec.bestTime,
+      bestTime: isRecord ? t : rec.bestTime,
       completions: rec.completions + 1,
+      medal: bestMedal,
     };
+    // Classement local : top 10 des temps pour cette activite.
+    const board = [...(this.data.boards[def.id] ?? [])];
+    const entry: BoardEntry = { time: t, perf: Math.round(p * 100) / 100, day: dayKey(new Date()) };
+    board.push(entry);
+    board.sort((a, b) => a.time - b.time);
+    const boardRank = board.indexOf(entry) + 1;
+    this.data.boards[def.id] = board.slice(0, 10);
     if (isRecord) this.data.recordsBeaten++;
     if (!this.data.activitiesDone.includes(def.id)) this.data.activitiesDone.push(def.id);
     this.data.credits += credits;
@@ -540,7 +635,7 @@ export class Progress {
     this.data.xp += xp;
     this.data.totals.xpEarned += xp;
     this.save();
-    return { credits, recordBonus, xp, isRecord, first };
+    return { credits, recordBonus, xp, isRecord, first, medal, newMedal: bestMedal !== prevMedal, boardRank: boardRank <= 10 ? boardRank : 0 };
   }
 
   // ---------------------------------------------------------- decouvertes
@@ -651,6 +746,69 @@ export class Progress {
   }
 
   // ---------------------------------------------------------- collections
+
+  /** Classement local d'une activite (top 10, meilleur temps en premier). */
+  boardsFor(activityId: string): BoardEntry[] {
+    return this.data.boards[activityId] ?? [];
+  }
+
+  /** Nombre de medailles d'or obtenues (une par activite au mieux). */
+  goldMedals(): number {
+    return Object.entries(this.data.records).filter(([, r]) => r.medal === 'or').length;
+  }
+
+  medalCounts(): { or: number; argent: number; bronze: number } {
+    const out = { or: 0, argent: 0, bronze: 0 };
+    for (const r of Object.values(this.data.records)) {
+      if (r.completions <= 0) continue;
+      if (r.medal === 'or') out.or++;
+      else if (r.medal === 'argent') out.argent++;
+      else out.bronze++;
+    }
+    return out;
+  }
+
+  /** Etat des recompenses de collection (pistes, remontees, sommets, activites, medailles d'or). */
+  collectionRewards(totals: Totals): Array<{ def: CollectionRewardDef; claimed: boolean; reached: boolean; have: number }> {
+    return COLLECTION_REWARDS.map((def) => {
+      const have = this.collectionCount(def.kind, totals);
+      return { def, claimed: this.data.claimed.includes(def.id), reached: have >= def.need, have };
+    });
+  }
+
+  private collectionCount(kind: CollectionKind, totals: Totals): number {
+    switch (kind) {
+      case 'trails':
+        return Math.min(Object.keys(this.data.trails).length, totals.trails);
+      case 'lifts':
+        return Math.min(this.data.lifts.length, totals.lifts);
+      case 'summits':
+        return Math.min(this.data.summits.length, totals.summits);
+      case 'activities':
+        return Math.min(this.data.activitiesDone.length, totals.activities);
+      case 'gold':
+        return Math.min(this.goldMedals(), totals.activities);
+    }
+  }
+
+  /** Verse les recompenses de collection atteintes et non encore reclamees (une seule fois). */
+  claimCollectionRewards(totals: Totals): { credits: number; xp: number; names: string[] } {
+    const out = { credits: 0, xp: 0, names: [] as string[] };
+    for (const def of COLLECTION_REWARDS) {
+      if (this.data.claimed.includes(def.id)) continue;
+      if (this.collectionCount(def.kind, totals) < def.need) continue;
+      this.data.claimed.push(def.id);
+      this.data.credits += def.credits;
+      this.data.totals.creditsEarned += def.credits;
+      this.data.xp += def.xp;
+      this.data.totals.xpEarned += def.xp;
+      out.credits += def.credits;
+      out.xp += def.xp;
+      out.names.push(def.name);
+    }
+    if (out.names.length > 0) this.save();
+    return out;
+  }
 
   collections(totals: Totals): CollectionLine[] {
     const line = (id: string, name: string, done: number, total: number): CollectionLine => ({
