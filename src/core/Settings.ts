@@ -1,53 +1,90 @@
 import type { Quality } from '../world/TerrainStreamer';
 import { DISCIPLINE_IDS, type DisciplineId } from '../disciplines/types';
+import type { PostOptions } from '../render/PostFX';
 
-export type QualityName = 'low' | 'medium' | 'high';
+export type QualityName = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface QualityPreset {
   label: string;
   /** Ratio de resolution maximal (devicePixelRatio plafonne). */
   pixelRatio: number;
   shadows: boolean;
+  shadowMapSize: number;
+  shadowRadius: number;
+  /** Nuages proceduraux dans le ciel. */
+  clouds: boolean;
   /** Densite du brouillard (0 = desactive). */
   fogDensity: number;
+  /** Post-traitement (bloom, SMAA, vignette, exposition). */
+  post: PostOptions;
   stream: Quality;
 }
 
 export const QUALITY_PRESETS: Record<QualityName, QualityPreset> = {
   low: {
     label: 'Basse',
-    pixelRatio: 1,
+    pixelRatio: 0.85,
     shadows: false,
+    shadowMapSize: 1024,
+    shadowRadius: 1,
+    clouds: true,
     fogDensity: 0.0001,
-    stream: { viewDistance: 5500, treeDistance: 300, rockDistance: 550, buildsPerFrame: 3 },
+    post: { enabled: false, bloom: 0, bloomRadius: 0.5, bloomThreshold: 0.9, vignette: 0, aa: 'none', exposure: 1.04 },
+    stream: { viewDistance: 4800, treeDistance: 260, rockDistance: 480, buildsPerFrame: 2, sparkle: false },
   },
   medium: {
     label: 'Moyenne',
-    pixelRatio: 1.25,
+    pixelRatio: 1,
     shadows: true,
+    shadowMapSize: 1024,
+    shadowRadius: 2,
+    clouds: true,
     fogDensity: 0.00009,
-    stream: { viewDistance: 8500, treeDistance: 500, rockDistance: 900, buildsPerFrame: 4 },
+    post: { enabled: true, bloom: 0.22, bloomRadius: 0.55, bloomThreshold: 0.9, vignette: 0.22, aa: 'none', exposure: 1.05 },
+    stream: { viewDistance: 8500, treeDistance: 480, rockDistance: 900, buildsPerFrame: 4 },
   },
   high: {
     label: 'Haute',
+    pixelRatio: 1.5,
+    shadows: true,
+    shadowMapSize: 2048,
+    shadowRadius: 3,
+    clouds: true,
+    fogDensity: 0.00008,
+    post: { enabled: true, bloom: 0.42, bloomRadius: 0.62, bloomThreshold: 0.86, vignette: 0.3, aa: 'smaa', exposure: 1.06 },
+    stream: { viewDistance: 12000, treeDistance: 680, rockDistance: 1200, buildsPerFrame: 5 },
+  },
+  ultra: {
+    label: 'Ultra',
     pixelRatio: 2,
     shadows: true,
-    fogDensity: 0.00008,
-    stream: { viewDistance: 12000, treeDistance: 680, rockDistance: 1200, buildsPerFrame: 5 },
+    shadowMapSize: 2048,
+    shadowRadius: 4,
+    clouds: true,
+    fogDensity: 0.000075,
+    post: { enabled: true, bloom: 0.55, bloomRadius: 0.7, bloomThreshold: 0.82, vignette: 0.34, aa: 'smaa', exposure: 1.07 },
+    stream: { viewDistance: 15000, treeDistance: 900, rockDistance: 1600, buildsPerFrame: 6 },
   },
 };
 
-export const QUALITY_NAMES: QualityName[] = ['low', 'medium', 'high'];
+export const QUALITY_NAMES: QualityName[] = ['low', 'medium', 'high', 'ultra'];
 
-export type CameraMode = 'fp' | 'third' | 'close' | 'dynamic' | 'cinematic';
+export type CameraMode = 'third' | 'fp' | 'close' | 'dynamic' | 'cinematic' | 'drone';
 
+/** Ordre de cycle de la touche V : 3e personne, 1re personne, rapprochée, dynamique, cinématique, drone. */
 export const CAMERA_MODES: { id: CameraMode; label: string }[] = [
-  { id: 'fp', label: '1re personne' },
   { id: 'third', label: '3e personne' },
+  { id: 'fp', label: '1re personne' },
   { id: 'close', label: 'Rapprochée' },
   { id: 'dynamic', label: 'Dynamique' },
   { id: 'cinematic', label: 'Cinématique' },
+  { id: 'drone', label: 'Drone (large)' },
 ];
+
+export function nextCameraMode(current: CameraMode): CameraMode {
+  const idx = CAMERA_MODES.findIndex((c) => c.id === current);
+  return CAMERA_MODES[(idx + 1) % CAMERA_MODES.length].id;
+}
 
 /** Raccourcis par defaut des disciplines : 1 ski, 2 snowboard, 3 wingsuit, 4 parapente, 5 luge, 6 snowmobile. */
 export const DEFAULT_DISCIPLINE_KEYS: Record<DisciplineId, string> = {
@@ -74,6 +111,7 @@ export const RESERVED_KEYS = new Set([
   'KeyE',
   'KeyM',
   'KeyC',
+  'KeyV',
   'KeyX',
   'ArrowUp',
   'ArrowDown',
