@@ -3,9 +3,9 @@ import type { TerrainLike, Vec3 } from '../physics/Terrain';
 import type { CollisionProbe } from '../physics/SkiPhysics';
 
 /** Disciplines disponibles dans Alpine. */
-export type DisciplineId = 'ski' | 'snowboard' | 'wingsuit' | 'paraglider' | 'sled' | 'snowmobile';
+export type DisciplineId = 'ski' | 'snowboard' | 'wingsuit' | 'paraglider' | 'sled' | 'snowmobile' | 'vtt' | 'speedriding' | 'skating' | 'alpinism';
 
-export const DISCIPLINE_IDS: readonly DisciplineId[] = ['ski', 'snowboard', 'wingsuit', 'paraglider', 'sled', 'snowmobile'];
+export const DISCIPLINE_IDS: readonly DisciplineId[] = ['ski', 'snowboard', 'wingsuit', 'paraglider', 'sled', 'snowmobile', 'vtt', 'speedriding', 'skating', 'alpinism'];
 
 /** Mode commun a tous les controleurs (vue par le rendu, la camera et le HUD). */
 export type RigMode = 'ground' | 'air' | 'flying' | 'crashed';

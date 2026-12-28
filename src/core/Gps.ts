@@ -18,6 +18,10 @@ export const GPS_SPEED: Record<DisciplineId, number> = {
   paraglider: 10,
   sled: 11,
   snowmobile: 12,
+  vtt: 7,
+  speedriding: 15,
+  skating: 8,
+  alpinism: 1.5,
 };
 
 export const GPS_DISCIPLINE_LABEL: Record<DisciplineId, string> = {
@@ -27,6 +31,10 @@ export const GPS_DISCIPLINE_LABEL: Record<DisciplineId, string> = {
   paraglider: 'en parapente',
   sled: 'en luge',
   snowmobile: 'en snowmobile',
+  vtt: 'en VTT',
+  speedriding: 'en speed riding',
+  skating: 'en patinage',
+  alpinism: 'en alpinisme',
 };
 
 /** Ramene un angle dans ]-PI, PI]. */

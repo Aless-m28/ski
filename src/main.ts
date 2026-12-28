@@ -1,5 +1,6 @@
 import './style.css';
 import './style-lot6.css';
+import './style-lot8.css';
 import { Game } from './core/Game';
 import { SaveStore } from './progression/SaveStore';
 

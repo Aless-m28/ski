@@ -44,7 +44,7 @@ export function startGame(g: Game): void {
     g.wasLocked = false;
     g.applyCamera(g.settings.data.camera);
     g.input.requestPointerLock();
-    g.hud.toast('ZQSD pour diriger · V pour changer de vue · E pour embarquer · 1-6 disciplines · M carte', 5000);
+    g.hud.toast('ZQSD pour diriger · V pour changer de vue · E pour embarquer · 1-0 disciplines · M carte', 5000);
 }
 
 export function requestLock(g: Game): void {
@@ -111,7 +111,7 @@ export function closeMap(g: Game): void {
       g.input.flush();
       g.requestLock();
     }
-  }
+}
 
 export function setCheckpoint(g: Game, b: BuildingDef): void {
     const n = g.hf.normalAt(b.x, b.z);
@@ -160,5 +160,5 @@ export function restart(g: Game): void {
     g.input.flush();
     g.requestLock();
     g.hud.toast(`Retour au départ : ${sp.massif} (${Math.round(sp.altitude)} m)`);
-}
+  }
 

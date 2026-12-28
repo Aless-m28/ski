@@ -37,6 +37,11 @@ export function handleActivityEvents(events: ActivityEvent[], g: Game) : void {
         g.hud.toast(msg, 5600);
         trackMetric(g, 'activities', 1);
         trackMetric(g, 'credits', res.credits);
+        if (def.discipline === 'vtt') trackMetric(g, 'vtt', 1);
+        if (def.discipline === 'skating' || def.discipline === 'speedriding') trackMetric(g, 'glisse', 1);
+        if (def.discipline === 'vtt' || def.discipline === 'skating' || def.discipline === 'speedriding' || def.discipline === 'alpinism') {
+          trackMetric(g, 'montagne', 1);
+        }
         g.refreshMenu();
       } else if (e.type === 'failed') {
         run.status = 'failed';
