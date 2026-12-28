@@ -174,13 +174,85 @@ déplacement (`DisciplineManager`, `Game`) n'est pas à réécrire.
 
 ---
 
+## 1 ter. Lot 3 — refonte graphique, ski animé, caméra V, remontées, téléportation
+
+### Graphismes
+- Arbres 3D de 5 essences (sapin, épicéa, pin, mélèze, arbre nu) : branches étagées, neige sur
+  les branches, 3 tailles et variations de teinte, `InstancedMesh` + 2 LOD ; 4 formes de rochers
+  sculptées avec strates et neige sur les arêtes (`src/render/Vegetation.ts`).
+- Textures PBR procédurales (`src/render/Textures.ts`) : neige (grain, bosses), neige damée
+  (cordure), poudreuse, roche, glace, bois. Le terrain (`src/world/TerrainStreamer.ts`) applique
+  un shader de splatting selon la pente, l'altitude et l'exposition, avec relief micro et reflets
+  scintillants (sparkle).
+- Ciel atmosphérique (dôme dégradé + soleil chaud), nuages procéduraux qui défilent, lumière
+  hémisphérique ciel/neige, lumière d'appoint froide, ombres portées douces PCF (une seule
+  cascade centrée sur le joueur, ±95 m — le CSM multi-cascades n'est pas utilisé : il entre en
+  conflit avec le shader custom du terrain).
+- Post-traitement (`src/render/PostFX.ts`) : ACES, bloom doux, vignette légère, SMAA, exposition.
+- Presets **Faible / Moyen / Haut / Ultra** (`src/core/Settings.ts`) : Faible coupe le
+  post-traitement, les ombres, les nuages et le sparkle (rendu direct, pixel ratio bas) ; Ultra
+  ajoute SMAA, ombres 4096, brouillard et distances de rendu maximales.
+
+### Personnage animé (`src/render/SkierRig.ts`)
+- Squelette articulé par code (bassin, buste, tête, cuisses, tibias, pieds, bras, avant-bras,
+  bâtons, skis, écharpe dynamique) avec IK 2 os sur les jambes et les bras.
+- Ski alpin : position fléchie de base, transfert de poids et angulation vers l'intérieur du
+  virage, prise de carre, oscillation, poussée sur les bâtons, prise d'appui au déclenchement
+  d'un virage, position groupée (Maj), chasse-neige (Ctrl), figure groupée en l'air, absorption
+  à la réception, chute avec torsion, skis qui se détachent et glissent, relevé animé (R),
+  écharpe qui flotte, gerbes de poudreuse dans les virages.
+- Snowboard : stance latérale, prise de carre, grab en l'air, réception, freinage.
+  Luge, snowmobile, wingsuit et parapente conservent leurs modèles du lot 2.
+
+### Caméra (V)
+- `V` (ou `C`, aligné dessus) fait défiler : 3e personne → 1re personne → rapprochée →
+  dynamique → cinématique → drone (large) → retour. Transition amortie (pas de coupe), HUD
+  « Caméra : … (V) », liste des vues dans le menu pause et la molette règle la distance.
+
+### Remontées mécaniques (`src/world/Lifts.ts`, `src/render/LiftViews.ts`)
+- 7 remontées / 6 types : téléphérique du Belvédère (80 s), télécabine du Pré de Valmont
+  (100 s), télésiège des Crêtes (143 s), funiculaire du Valmont (90 s), téléski du Bois (67 s),
+  tapis du Snowpark (67 s), télésiège du Belvédère (114 s).
+- Gares aval et amont modélisées, pylônes, câbles, cabines / sièges / perches qui avancent en
+  boucle et ralentissent aux gares, trajet posé sur le terrain.
+- S'approcher d'une gare, `E` pour embarquer : transport jusqu'à l'autre gare (sièges : joueur
+  assis), HUD avec nom, type et temps restant ; `E` pour redescendre en cours de trajet ; à
+  l'arrivée le skieur repart automatiquement en descente.
+
+### Carte M et téléportation (`src/ui/Destinations.ts`, `src/ui/MapView.ts`)
+- 59 destinations cliquables : départ, 8 sommets, refuges, gares aval/amont des 7 remontées,
+  zones de vol, snowpark/freeride, départs d'activités. Survol = mise en évidence, clic sur la
+  carte ou bouton « Se téléporter » (ou double-clic / Entrée) = fondu au noir puis apparition
+  sur place avec un élan adapté à la discipline.
+- Un bandeau « Point d'arrivée » affiche la destination atteinte ; une liste avec recherche
+  permet de choisir sans clic précis.
+
+### Commandes ajoutées
+
+| Touche | Effet |
+| --- | --- |
+| `V` (ou `C`) | Changer de caméra (6 vues) |
+| `E` | Embarquer / descendre d'une remontée ; définir un refuge |
+| `M` | Carte : destinations cliquables et téléportation |
+| `Maj` | Position groupée (tuck) |
+| `Ctrl` | Freinage chasse-neige |
+
+### Limites connues du lot 3
+- Ombres : une seule cascade PCF suivant le joueur (pas de CSM) ; SSAO non implémenté.
+- Le relief et les textures restent procéduraux (aucun GLB Blender).
+- Luge, snowmobile, wingsuit et parapente n'ont pas de squelette animé.
+- Le temps de trajet des remontées est réaliste (67 à 143 s) ; sur un navigateur très lent
+  (rendu logiciel), la simulation avance au rythme des images.
+
+---
+
 ## 2. Commandes de développement
 
 ```bash
 npm install        # installe les dépendances (lockfile fourni : npm ci)
 npm run dev        # serveur de developpement Vite sur http://localhost:5173/ski/
 npm run typecheck  # verification TypeScript stricte
-npm test           # tests unitaires Vitest (physique, monde, disciplines, intégration)
+npm test           # tests unitaires Vitest (physique, monde, disciplines, intégration, lot 3)
 npm run build      # typecheck + build de production dans dist/
 npm run preview    # sert dist/ localement
 ```
@@ -249,6 +321,19 @@ Aucune variable d'environnement ni clé n'est nécessaire.
 
 ## 5. Fait / reste à faire
 
+### Fait (lot 3 — graphismes, ski animé, caméra V, remontées, téléportation)
+- [x] Arbres 3D multi-essences avec neige, rochers sculptés, `InstancedMesh` + LOD.
+- [x] Textures PBR procédurales, splatting pente/altitude/exposition, sparkle, ciel dynamique
+      et nuages, brume, soleil chaud et ombres douces, post-traitement ACES/bloom/vignette/SMAA.
+- [x] 4 presets graphiques qui coupent réellement les effets coûteux.
+- [x] Skieur articulé animé (virages, carre, bâtons, tuck, chasse-neige, saut, réception, chute
+      avec skis détachés, relevé), snowboard animé (stance, grab, réception).
+- [x] Touche V : 6 caméras avec transition fluide et HUD.
+- [x] 7 remontées (6 types) fonctionnelles, embarquement E, HUD de trajet, arrivée en haut.
+- [x] Carte M : 59 destinations cliquables + liste, fondu, élan, bandeau d'arrivée.
+- [x] 128 tests unitaires verts (lot 3 : 16 tests animations/caméras/presets, 13 remontées,
+      9 destinations), typecheck et build OK.
+
 ### Fait (lot 2 — multi-sports)
 - [x] 6 disciplines avec contrôleurs physiques indépendants, changement animé par touches 1–6
       personnalisables, refus avec raison affichée.
@@ -274,7 +359,7 @@ Aucune variable d'environnement ni clé n'est nécessaire.
 
 ### Reste à faire (phases suivantes)
 - **Phase 4 — Pistes** : balisage, parcours, damage, niveaux de difficulté, itinéraires hors-piste.
-- **Phase 5 — Stations et remontées** : villages, télésièges, télécabines, forfaits, économie locale.
+- **Phase 5 — Stations** : villages, forfaits, économie locale. (Remontées livrées au lot 3.)
 - **Phase 6 — Personnage et équipement** : apparence, vêtements, skis/snowboards, matériel évolutif.
   (Première version livrée au lot 2 : 18 objets à statistiques réelles.)
 - **Phase 7 — Progression et 20 activités** : défis, missions, réputation, déblocages (300+ heures).
