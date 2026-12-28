@@ -5,12 +5,7 @@ import type { WorldProps, TreeInst, RockInst } from './WorldProps';
 import { WORLD, SUN_DIRECTION } from './WorldConfig';
 import { Noise2D } from './Noise';
 import { clamp, smoothstep } from './Random';
-import {
-  createGroomedTextures,
-  createRockTextures,
-  createSnowSurfaceTextures,
-  type PbrTextures,
-} from '../render/Textures';
+import { createTerrainMaterial } from './TerrainShader';
 import { getRockGeometries, getTreeGeometries, TREE_SPECIES, type VegLod } from '../render/Vegetation';
 
 export interface Quality {
@@ -59,6 +54,12 @@ interface TileSpec {
 class Tile {
   readonly trees: THREE.InstancedMesh[] = [];
   readonly rocks: THREE.InstancedMesh[] = [];
+  /** Ombres de contact (disques doux) sous les arbres de la tuile. */
+  readonly blobs: THREE.InstancedMesh[] = [];
+  /** Materiau d'arbres propre a la tuile pour le fondu d'apparition. */
+  fadeMat: THREE.MeshStandardMaterial | null = null;
+  born = 0;
+  fadeDone = false;
   lastSeen = 0;
   constructor(public readonly mesh: THREE.Mesh) {}
 
@@ -73,9 +74,35 @@ class Tile {
       group.remove(m);
       m.dispose();
     }
+    for (const m of this.blobs) {
+      group.remove(m);
+      m.dispose();
+    }
+    if (this.fadeMat) {
+      this.fadeMat.dispose();
+      this.fadeMat = null;
+    }
     this.trees.length = 0;
     this.rocks.length = 0;
+    this.blobs.length = 0;
   }
+}
+
+/** Texture douce (degrade radial) pour les ombres de contact au sol. */
+function createBlobShadowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.45, 'rgba(255,255,255,0.7)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.needsUpdate = true;
+  return t;
 }
 
 interface GroomSeg {
@@ -104,8 +131,8 @@ interface GroomZone {
  * - Tant qu'une tuile fine n'est pas construite, son ancetre reste affiche.
  * - Vegetation (5 essences, LOD proche/loin) et rochers sculptes (4 formes) sont
  *   des InstancedMesh par tuile (frustum culling de Three.js).
- * - Materiau PBR : neige grain + normales + rugosite, roche en paroi (strates),
- *   neige damee sur les zones de piste, reflets scintillants, ombrage des creux.
+ * - Ombres de contact sous les arbres (disques doux), fondu d'apparition des arbres.
+ * - Materiau PBR : voir TerrainShader (neige, roche sculptee, glace, damee).
  */
 export class TerrainStreamer {
   readonly group = new THREE.Group();
@@ -118,6 +145,11 @@ export class TerrainStreamer {
   private readonly rockMat: THREE.MeshStandardMaterial;
   private readonly treeGeos: VegLod[];
   private readonly rockGeos: VegLod[];
+  private readonly blobGeo: THREE.BufferGeometry;
+  private readonly blobMat: THREE.MeshBasicMaterial;
+  private readonly upVec = new THREE.Vector3(0, 1, 0);
+  private readonly nVec = new THREE.Vector3();
+  private readonly nTmp = { x: 0, y: 1, z: 0 };
   private readonly dummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
   private readonly info: SurfaceInfo = {
@@ -159,7 +191,9 @@ export class TerrainStreamer {
     this.group.name = 'terrain';
     scene.add(this.group);
 
-    this.terrainMat = this.createTerrainMaterial();
+    const tm = createTerrainMaterial();
+    this.terrainMat = tm.mat;
+    this.sparkleRef = tm.sparkle;
     this.treeMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.88,
@@ -174,120 +208,19 @@ export class TerrainStreamer {
     });
     this.treeGeos = getTreeGeometries();
     this.rockGeos = getRockGeometries();
-    if (extras) this.setGroomed(extras, false);
-  }
-
-  // ------------------------------------------------------------ materiau PBR
-
-  private createTerrainMaterial(): THREE.MeshStandardMaterial {
-    const snow: PbrTextures = createSnowSurfaceTextures();
-    const groomed: PbrTextures = createGroomedTextures();
-    const rock: PbrTextures = createRockTextures();
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      map: snow.map,
-      normalMap: snow.normalMap,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: snow.roughnessMap,
-      roughness: 0.95,
-      metalness: 0,
-      envMapIntensity: 0.5,
+    this.blobGeo = new THREE.CircleGeometry(1, 12);
+    this.blobGeo.rotateX(-Math.PI / 2);
+    this.blobMat = new THREE.MeshBasicMaterial({
+      map: createBlobShadowTexture(),
+      color: 0x02060f,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
-    const sun = new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z);
-    const uniforms = {
-      uGroomedMap: { value: groomed.map },
-      uRockMap: { value: rock.map },
-      uSunDir: { value: sun },
-      uSparkle: { value: 1 },
-    };
-    const sparkleRef = uniforms.uSparkle;
-    this.sparkleRef = sparkleRef;
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uGroomedMap = uniforms.uGroomedMap;
-      shader.uniforms.uRockMap = uniforms.uRockMap;
-      shader.uniforms.uSunDir = uniforms.uSunDir;
-      shader.uniforms.uSparkle = sparkleRef;
-
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          attribute float aGroom;
-          varying vec3 vWPos;
-          varying vec3 vWNormal;
-          varying float vGroom;`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-          vWNormal = normalize(mat3(modelMatrix) * objectNormal);
-          vGroom = aGroom;`,
-        );
-
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          uniform sampler2D uGroomedMap;
-          uniform sampler2D uRockMap;
-          uniform vec3 uSunDir;
-          uniform float uSparkle;
-          varying vec3 vWPos;
-          varying vec3 vWNormal;
-          varying float vGroom;`,
-        )
-        .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-          {
-            vec3 wn = normalize(vWNormal);
-            // Roche affleurante sur les parois : melange par la pente.
-            float slopeRock = smoothstep(0.80, 0.60, wn.y);
-            vec3 rockTex = texture2D(uRockMap, vec2((vWPos.x + vWPos.z) * 0.055 + vWPos.y * 0.013, vWPos.y * 0.05 + (vWPos.x - vWPos.z) * 0.012)).rgb;
-            // Teinte du massif conservee via la couleur de sommet (deja rocheuse en paroi).
-            vec3 rockCol = rockTex * (0.62 + 0.8 * diffuseColor.rgb);
-            diffuseColor.rgb = mix(diffuseColor.rgb, rockCol, slopeRock * 0.92);
-            // Neige damee (corduroy) sur les zones de piste.
-            vec3 groomTex = texture2D(uGroomedMap, vWPos.xz * 0.23).rgb;
-            diffuseColor.rgb *= mix(vec3(1.0), groomTex * 1.06, clamp(vGroom, 0.0, 1.0) * 0.9 * (1.0 - slopeRock));
-          }`,
-        )
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `#include <roughnessmap_fragment>
-          {
-            vec3 wnR = normalize(vWNormal);
-            float slopeRockR = smoothstep(0.80, 0.60, wnR.y);
-            roughnessFactor = mix(roughnessFactor, 0.97, slopeRockR);
-            // neige damee : plus lisse, elle renvoie la lumiere du soleil
-            roughnessFactor = mix(roughnessFactor, 0.38, clamp(vGroom, 0.0, 1.0) * 0.75 * (1.0 - slopeRockR));
-          }`,
-        )
-        .replace(
-          '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
-          {
-            // Reflets scintillants de la neige : micro-facettes orientees au hasard,
-            // visibles seulement quand elles renvoient le soleil vers la camera.
-            vec3 wnS = normalize(vWNormal);
-            float slopeRockS = smoothstep(0.80, 0.60, wnS.y);
-            vec3 Vw = normalize(cameraPosition - vWPos);
-            vec2 cell = floor(vWPos.xz * 11.0 + vWPos.y * 2.0);
-            float h1 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
-            float h2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
-            float h3 = fract(sin(dot(cell, vec2(419.2, 371.9))) * 24634.6345);
-            vec3 microN = normalize(wnS + vec3((h1 - 0.5) * 1.5, 0.18 + 0.55 * h2, (h2 - 0.5) * 1.5));
-            vec3 H = normalize(Vw + uSunDir);
-            float spec = pow(max(dot(microN, H), 0.0), 42.0);
-            float sunSide = smoothstep(-0.05, 0.4, dot(wnS, uSunDir));
-            float glintAmt = step(0.72, h3) * (0.4 + 0.6 * h1);
-            totalEmissiveRadiance += vec3(1.0, 0.95, 0.86) * (glintAmt * spec * sunSide * uSparkle * 2.4) * (1.0 - slopeRockS);
-          }`,
-        );
-    };
-    mat.customProgramCacheKey = () => 'alpine-terrain-lot3-v1';
-    return mat;
+    if (extras) this.setGroomed(extras, false);
   }
 
   // ------------------------------------------------------------ zones damees
@@ -432,6 +365,18 @@ export class TerrainStreamer {
     }
 
     for (const [key, tile] of this.tiles) {
+      // Fondu d'apparition : les arbres d'une nouvelle tuile passent de transparent a opaque.
+      if (tile.fadeMat && !tile.fadeDone) {
+        const k = clamp((time - tile.born) / 0.6, 0, 1);
+        tile.fadeMat.opacity = k;
+        if (k >= 1) {
+          tile.fadeDone = true;
+          tile.fadeMat.opacity = 1;
+          tile.fadeMat.transparent = false;
+          tile.fadeMat.depthWrite = true;
+          tile.fadeMat.needsUpdate = true;
+        }
+      }
       if (time - tile.lastSeen > 3.5) {
         tile.dispose(this.group);
         this.tiles.delete(key);
@@ -698,6 +643,7 @@ export class TerrainStreamer {
     mesh.name = `tile:${spec.key}`;
     this.group.add(mesh);
     const tile = new Tile(mesh);
+    tile.born = this.time;
 
     if (spec.level >= 7 && spec.dist < this.quality.treeDistance) {
       this.addTrees(tile, spec);
@@ -718,6 +664,45 @@ export class TerrainStreamer {
     if (list.length === 0) return;
     if (list.length > MAX_TREES_PER_TILE) list.length = MAX_TREES_PER_TILE;
     const near = spec.dist < TREE_NEAR_DIST;
+    // Materiau propre a la tuile : permet le fondu d'apparition.
+    if (!tile.fadeMat) {
+      const fm = this.treeMat.clone();
+      fm.transparent = true;
+      fm.opacity = 0;
+      fm.depthWrite = true;
+      tile.fadeMat = fm;
+      tile.born = this.time;
+      tile.fadeDone = false;
+    }
+    const treeMat = tile.fadeMat ?? this.treeMat;
+    // Ombres de contact sous les arbres (disque doux aligne sur la pente).
+    const blobs = new THREE.InstancedMesh(this.blobGeo, this.blobMat, list.length);
+    {
+      const bd = this.dummy;
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        const n = this.hf.normalAt(t.x, t.z, this.nTmp);
+        const nx = Number.isFinite(n.x) ? n.x : 0;
+        const ny = Number.isFinite(n.y) && n.y > 0.2 ? n.y : 1;
+        const nz = Number.isFinite(n.z) ? n.z : 0;
+        this.nVec.set(nx, ny, nz).normalize();
+        bd.position.set(t.x + this.nVec.x * 0.14, t.y + 0.14, t.z + this.nVec.z * 0.14);
+        bd.quaternion.setFromUnitVectors(this.upVec, this.nVec);
+        const rs = t.scale * (1.05 + 0.45 * Math.min(1.4, t.scale * 0.45));
+        bd.scale.set(rs, 1, rs);
+        bd.updateMatrix();
+        blobs.setMatrixAt(i, bd.matrix);
+      }
+      bd.quaternion.identity();
+      blobs.instanceMatrix.needsUpdate = true;
+      blobs.computeBoundingSphere();
+      blobs.castShadow = false;
+      blobs.receiveShadow = false;
+      blobs.renderOrder = 1;
+      blobs.name = `treeblobs:${spec.key}`;
+      this.group.add(blobs);
+      tile.blobs.push(blobs);
+    }
     // Regroupement par essence.
     const groups: TreeInst[][] = TREE_SPECIES.map(() => []);
     for (const t of list) {
@@ -730,7 +715,7 @@ export class TerrainStreamer {
       const arr = groups[s];
       if (arr.length === 0) continue;
       const geo = near ? this.treeGeos[s].near : this.treeGeos[s].far;
-      const mesh = new THREE.InstancedMesh(geo, this.treeMat, arr.length);
+      const mesh = new THREE.InstancedMesh(geo, treeMat, arr.length);
       for (let i = 0; i < arr.length; i++) {
         const t = arr[i];
         dummy.position.set(t.x, t.y - 0.12 * t.scale, t.z);
