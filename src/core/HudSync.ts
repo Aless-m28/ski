@@ -4,18 +4,27 @@ import { DISCIPLINE_IDS } from '../disciplines/types';
 import { DISCIPLINE_META } from '../equipment/Equipment';
 import { keyLabel } from './Settings';
 import { DIFFICULTY_META, TRAIL_TYPE_LABEL } from '../world/Trails';
+import { ZONE_LEVEL, type Totals } from '../progression/Progression';
 
 /** Barre des disciplines : touche, etat (active / possible / bloquee) et equipement. */
 export function updateDisciplineHud(g: Game): void {
   const chips: DisciplineChip[] = [];
   for (const id of DISCIPLINE_IDS) {
     const chk = g.dm.canSwitch(id);
+    let blockedReason = chk.reason;
+    if (chk.ok && chk.launch) {
+      const req = ZONE_LEVEL[chk.launch.id] ?? 0;
+      if (req > 0 && g.progress.level() < req) {
+        chips.push({ id, key: keyLabel(g.settings.data.keys[id]), name: DISCIPLINE_META[id].short, state: 'blocked', reason: `Niveau ${req} requis` });
+        continue;
+      }
+    }
     chips.push({
       id,
       key: keyLabel(g.settings.data.keys[id]),
       name: DISCIPLINE_META[id].short,
       state: id === g.dm.current ? 'current' : chk.ok ? 'ok' : 'blocked',
-      reason: chk.reason,
+      reason: blockedReason,
     });
   }
   g.hud.setDisciplines(g.dm.current, chips, g.equip.equippedItem(g.dm.current).name);
@@ -87,4 +96,13 @@ export function refreshMenu(g: Game): void {
   const run = g.runner.run;
   g.menu.setActivities(g.activities, g.progress, run?.def.id ?? null, run?.status ?? null);
   g.menu.setTrails(g.trails.trails);
+  g.menu.setLooks(g.progress);
+  const totals: Totals = {
+    trails: g.trails.trails.length,
+    lifts: g.lifts.length,
+    summits: g.features.landingZones.filter((z) => z.summit).length,
+    activities: g.activities.length,
+    records: g.activities.length,
+  };
+  g.menu.setProgress(g.progress, totals, g.activities, g.trails.trails);
 }
