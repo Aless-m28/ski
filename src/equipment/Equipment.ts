@@ -1,5 +1,6 @@
 import type { DisciplineId } from '../disciplines/types';
 import { DISCIPLINE_IDS } from '../disciplines/types';
+import { EQUIPMENT_LEVEL, type Progress } from '../progression/Progression';
 
 export type Rarity = 'common' | 'rare' | 'legendary';
 
@@ -242,92 +243,9 @@ export function itemById(id: string): EquipmentItem {
   return ITEM_BY_ID[id] ?? EQUIPMENT[0];
 }
 
-export interface ActivityRecord {
-  /** Meilleur temps (s) ; 0 si jamais termine. */
-  bestTime: number;
-  completions: number;
-}
-
-export interface ProgressData {
-  credits: number;
-  records: Record<string, ActivityRecord>;
-  /** Equipements debloques (achat, activite, sommet). */
-  unlockedItems: string[];
-  /** Zones de pose d'altitude visitees (id). */
-  visited: string[];
-}
-
-const PROGRESS_KEY = 'alpine.progress.v1';
 const EQUIP_KEY = 'alpine.equip.v1';
 
-/** Sauvegarde locale de la progression (localStorage, aucun serveur). */
-export class Progress {
-  data: ProgressData = { credits: 0, records: {}, unlockedItems: [], visited: [] };
-
-  constructor() {
-    this.load();
-  }
-
-  load(): void {
-    try {
-      const raw = window.localStorage.getItem(PROGRESS_KEY);
-      if (!raw) return;
-      const p = JSON.parse(raw) as Partial<ProgressData>;
-      this.data = {
-        credits: typeof p.credits === 'number' ? p.credits : 0,
-        records: p.records && typeof p.records === 'object' ? p.records : {},
-        unlockedItems: Array.isArray(p.unlockedItems) ? p.unlockedItems.filter((x) => typeof x === 'string') : [],
-        visited: Array.isArray(p.visited) ? p.visited.filter((x) => typeof x === 'string') : [],
-      };
-    } catch {
-      // stockage indisponible : progression vierge
-    }
-  }
-
-  save(): void {
-    try {
-      window.localStorage.setItem(PROGRESS_KEY, JSON.stringify(this.data));
-    } catch {
-      // ignore
-    }
-  }
-
-  addCredits(n: number): void {
-    this.data.credits = Math.max(0, Math.round(this.data.credits + n));
-    this.save();
-  }
-
-  record(activityId: string): ActivityRecord {
-    return this.data.records[activityId] ?? { bestTime: 0, completions: 0 };
-  }
-
-  /** Enregistre un resultat ; retourne vrai si c'est un nouveau record. */
-  submit(activityId: string, time: number, credits: number): boolean {
-    const rec = this.record(activityId);
-    const isRecord = rec.bestTime <= 0 || time < rec.bestTime;
-    this.data.records[activityId] = {
-      bestTime: isRecord ? Math.round(time * 100) / 100 : rec.bestTime,
-      completions: rec.completions + 1,
-    };
-    this.data.credits += Math.max(0, Math.round(credits));
-    this.save();
-    return isRecord;
-  }
-
-  unlockItem(id: string): boolean {
-    if (this.data.unlockedItems.includes(id)) return false;
-    this.data.unlockedItems.push(id);
-    this.save();
-    return true;
-  }
-
-  visit(zoneId: string): boolean {
-    if (this.data.visited.includes(zoneId)) return false;
-    this.data.visited.push(zoneId);
-    this.save();
-    return true;
-  }
-}
+export { Progress, type ActivityRecord, type SaveData } from '../progression/Progression';
 
 /** Inventaire et equipement par discipline. */
 export class EquipmentStore {
@@ -379,9 +297,15 @@ export class EquipmentStore {
     return this.progress.data.unlockedItems.includes(id);
   }
 
-  /** Raison pour laquelle l'objet n'est pas disponible, ou null s'il est possede. */
+  /** Niveau requis pour acheter cet equipement (0 si aucun). */
+  levelReq(id: string): number {
+    return EQUIPMENT_LEVEL[id] ?? 0;
+  }
+
   lockReason(it: EquipmentItem): string | null {
     if (this.isOwned(it.id)) return null;
+    const lvl = this.levelReq(it.id);
+    if (lvl > 0 && this.progress.level() < lvl) return `Niveau ${lvl} requis`;
     if (it.unlock.kind === 'credits') return `À acheter : ${it.unlock.cost} crédits`;
     if (it.unlock.kind === 'activity') return `À débloquer par l’activité « ${it.unlock.activityId} »`;
     return 'Verrouillé';
@@ -393,6 +317,8 @@ export class EquipmentStore {
     if (!it) return { ok: false, reason: 'Objet inconnu' };
     if (this.isOwned(id)) return { ok: false, reason: 'Déjà possédé' };
     if (it.unlock.kind !== 'credits') return { ok: false, reason: this.lockReason(it) ?? 'Verrouillé' };
+    const lvl = this.levelReq(id);
+    if (lvl > 0 && this.progress.level() < lvl) return { ok: false, reason: `Niveau ${lvl} requis pour cet équipement` };
     if (this.progress.data.credits < it.unlock.cost) {
       return { ok: false, reason: `Crédits insuffisants (${it.unlock.cost} requis)` };
     }

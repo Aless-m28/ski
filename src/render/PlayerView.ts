@@ -3,7 +3,9 @@ import type { TerrainLike } from '../physics/Terrain';
 import type { DisciplineId, RigState } from '../disciplines/types';
 import { DISCIPLINE_IDS } from '../disciplines/types';
 import type { Palette } from '../equipment/Equipment';
+import { defaultLookEquipped, resolveLook, type LookStyle } from '../character/Look';
 import {
+  applyLook,
   applyPalette,
   makeSlots,
   buildParagliderModel,
@@ -57,6 +59,7 @@ export class PlayerView {
   private transition: Transition | null = null;
   private firstPerson = false;
   private anim: AnimInput = NEUTRAL_ANIM;
+  private look: LookStyle = resolveLook(defaultLookEquipped());
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -97,6 +100,21 @@ export class PlayerView {
     const e = this.entries[id];
     if (!e) return;
     applyPalette(e.model.slots, palette);
+  }
+
+  /** Apparence du personnage (tenue, casque, masque, sac, echarpe), toutes disciplines. */
+  setLook(look: LookStyle): void {
+    this.look = look;
+    for (const id of DISCIPLINE_IDS) {
+      const e = this.entries[id];
+      if (!e) continue;
+      applyLook(e.model.slots, look);
+      e.animated?.refreshLook?.();
+    }
+  }
+
+  currentLook(): LookStyle {
+    return this.look;
   }
 
   setFirstPerson(fp: boolean): void {
