@@ -2,7 +2,7 @@ import type { DisciplineId, RigState } from '../disciplines/types';
 import type { Heightfield, SpawnPoint } from '../world/Heightfield';
 import { downhillAt, type WorldFeatures } from '../world/WorldFeatures';
 
-export type ActivityKind = 'gates' | 'altitude' | 'distance' | 'speed' | 'tricks' | 'proximity' | 'landing';
+export type ActivityKind = 'gates' | 'altitude' | 'distance' | 'speed' | 'tricks' | 'proximity' | 'landing' | 'summit';
 
 export interface Gate {
   x: number;
@@ -419,6 +419,198 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
     });
   }
 
+  // ------------------------------------------------------- LOT 8 : VTT (3)
+  const clampD = (v: number): number => Math.max(-23400, Math.min(23400, v));
+  const vttArea = features.areas.find((a) => a.id === 'vtt-descente') ?? features.areas.find((a) => a.kind === 'vtt-piste');
+  if (vttArea) {
+    const yaw = downhillAt(hf, vttArea.x, vttArea.z).yaw;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    acts.push({
+      id: 'vtt-descente',
+      discipline: 'vtt',
+      name: 'Descente VTT chronométrée',
+      description: 'Descente VTT : passez les 5 portes du sentier le plus vite possible.',
+      kind: 'gates',
+      site: { x: clampD(vttArea.x - fx * 40), z: clampD(vttArea.z - fz * 40), yaw },
+      gates: lineGround(hf, clampD(vttArea.x), clampD(vttArea.z), yaw, [[30, 0], [72, 8], [114, -8], [156, 6], [198, 0]], 11),
+      target: 0,
+      timeLimit: 100,
+      credits: 180,
+    });
+    acts.push({
+      id: 'vtt-saut',
+      discipline: 'vtt',
+      name: 'Saut VTT — session freestyle',
+      description: 'Marquez 80 points de tricks VTT (sauts, temps de vol, rotations) avant la fin du temps.',
+      kind: 'tricks',
+      site: { x: clampD(vttArea.x - fx * 40), z: clampD(vttArea.z - fz * 40), yaw },
+      gates: [],
+      target: 80,
+      timeLimit: 100,
+      credits: 240,
+      unlockItem: 'vtt-carbone',
+    });
+  }
+  const vttForet = features.areas.find((a) => a.id === 'vtt-foret') ?? features.areas.find((a) => a.kind === 'vtt-foret');
+  if (vttForet) {
+    const d = downhillAt(hf, vttForet.x, vttForet.z);
+    const yaw = d.slope > 0.05 ? d.yaw : head;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const sx = clampD(vttForet.x - fx * 50);
+    const sz = clampD(vttForet.z - fz * 50);
+    acts.push({
+      id: 'vtt-foret',
+      discipline: 'vtt',
+      name: 'Sentier VTT de la forêt',
+      description: '5 portes en sous-bois : slalomez entre les sapins.',
+      kind: 'gates',
+      site: { x: sx, z: sz, yaw },
+      gates: lineGround(hf, sx, sz, yaw, [[30, 0], [70, 9], [110, -9], [150, 8], [190, 0]], 10),
+      target: 0,
+      timeLimit: 110,
+      credits: 190,
+    });
+  }
+
+  // ------------------------------------------------------ LOT 8 : speed riding (3)
+  const srArea = features.areas.find((a) => a.kind === 'speedriding');
+  if (srArea) {
+    const slopes = features.areas.filter((a) => a.kind === 'speedriding');
+    const a0 = slopes[0];
+    const a1 = slopes[1] ?? slopes[0];
+    const yaw0 = downhillAt(hf, a0.x, a0.z).yaw;
+    const f0x = Math.sin(yaw0);
+    const f0z = Math.cos(yaw0);
+    const site0 = { x: clampD(a0.x + f0x * 20), z: clampD(a0.z + f0z * 20), yaw: yaw0 };
+    acts.push({
+      id: 'sr-run',
+      discipline: 'speedriding',
+      name: 'Run de speed riding',
+      description: 'Enchaînez sol et prises d’air (Espace) : passez les 4 portes de la pente.',
+      kind: 'gates',
+      site: site0,
+      gates: lineGround(hf, site0.x, site0.z, yaw0, [[35, 0], [75, 6], [115, -6], [155, 0]], 12),
+      target: 0,
+      timeLimit: 110,
+      credits: 220,
+      unlockItem: 'sr-fusee',
+    });
+    acts.push({
+      id: 'sr-air',
+      discipline: 'speedriding',
+      name: 'Vol rasant en speed riding',
+      description: 'Parcourez 350 m le long de la pente en alternant prises d’air et glisse.',
+      kind: 'distance',
+      site: site0,
+      gates: [],
+      target: 350,
+      timeLimit: 100,
+      credits: 240,
+    });
+    const yaw1 = downhillAt(hf, a1.x, a1.z).yaw;
+    const tx = clampD(a1.x + Math.sin(yaw1) * 150);
+    const tz = clampD(a1.z + Math.cos(yaw1) * 150);
+    acts.push({
+      id: 'sr-atterrissage',
+      discipline: 'speedriding',
+      name: 'Précision d’atterrissage — speed riding',
+      description: 'Décollez de la pente et posez-vous dans la zone balisée (pente suffisante exigée).',
+      kind: 'landing',
+      site: { x: clampD(a1.x + Math.sin(yaw1) * 15), z: clampD(a1.z + Math.cos(yaw1) * 15), yaw: yaw1 },
+      gates: [],
+      target: 20,
+      timeLimit: 100,
+      credits: 250,
+      targetZone: { id: 'sr-pose', x: tx, z: tz, r: 20, name: 'Aire de pose de speed riding' },
+    });
+  }
+
+  // --------------------------------------------------------- LOT 8 : patinage (2)
+  const iceArea = features.areas.find((a) => a.kind === 'skating');
+  if (iceArea) {
+    acts.push({
+      id: 'pat-pirouettes',
+      discipline: 'skating',
+      name: 'Pirouettes sur la glace',
+      description: 'Marquez 120 points de figures : pirouettes sur place (à basse vitesse) et rotations en l’air (Espace).',
+      kind: 'tricks',
+      site: { x: clampD(iceArea.x), z: clampD(iceArea.z), yaw: head },
+      gates: [],
+      target: 120,
+      timeLimit: 90,
+      credits: 240,
+      unlockItem: 'pat-or',
+    });
+    const iceTrack = features.tracks.find((t) => t.discipline === 'skating');
+    if (iceTrack && iceTrack.points.length >= 4) {
+      const pts = iceTrack.points;
+      const p0 = pts[0];
+      const p1 = pts[1];
+      acts.push({
+        id: 'pat-course',
+        discipline: 'skating',
+        name: 'Course de patinage',
+        description: 'Un tour complet de la piste de glace : portes dans l’ordre.',
+        kind: 'gates',
+        site: { x: clampD(p0.x), z: clampD(p0.z), yaw: Math.atan2(p1.x - p0.x, p1.z - p0.z) },
+        gates: [...pts.slice(1), pts[0]].map((p) => groundGate(hf, clampD(p.x), clampD(p.z), 10)),
+        target: 0,
+        timeLimit: 120,
+        credits: 210,
+      });
+    }
+  }
+
+  // -------------------------------------------------------- LOT 8 : alpinisme (2)
+  const alpArea = features.areas.find((a) => a.kind === 'alpinism');
+  const summitZone = features.landingZones.find((l) => l.summit);
+  if (alpArea) {
+    const sx = summitZone ? summitZone.x : alpArea.x;
+    const sz = summitZone ? summitZone.z : alpArea.z;
+    const d = downhillAt(hf, sx, sz);
+    const outYaw = d.slope > 0.05 ? d.yaw : head;
+    const runDist = 250;
+    const bx = clampD(sx + Math.sin(outYaw) * runDist);
+    const bz = clampD(sz + Math.cos(outYaw) * runDist);
+    const upYaw = Math.atan2(sx - bx, sz - bz);
+    const r = summitZone ? summitZone.r : 20;
+    const summitName = summitZone ? summitZone.name : 'Sommet';
+    acts.push({
+      id: 'alp-sommet',
+      discipline: 'alpinism',
+      name: 'Ascension du sommet',
+      description: `Partez du pied de l’itinéraire, grimpez la paroi (piolets) et validez le sommet « ${summitName} ».`,
+      kind: 'summit',
+      site: { x: bx, z: bz, yaw: upYaw },
+      gates: [],
+      target: r,
+      timeLimit: 480,
+      credits: 320,
+      unlockItem: 'alp-legende',
+      targetZone: { id: summitZone?.id ?? 'alp-sommet', x: sx, z: sz, r, name: summitName },
+    });
+    const gates: Gate[] = [];
+    for (const f of [0.2, 0.4, 0.6, 0.8]) {
+      const gx = bx + (sx - bx) * f;
+      const gz = bz + (sz - bz) * f;
+      gates.push(groundGate(hf, gx, gz, 14));
+    }
+    acts.push({
+      id: 'alp-voie',
+      discipline: 'alpinism',
+      name: 'Itinéraire chronométré',
+      description: 'Gravissez les 4 paliers de l’itinéraire jusqu’au sommet, le plus vite possible.',
+      kind: 'gates',
+      site: { x: bx, z: bz, yaw: upYaw },
+      gates,
+      target: 0,
+      timeLimit: 420,
+      credits: 280,
+    });
+  }
+
   return acts;
 }
 
@@ -534,6 +726,13 @@ export class ActivityRunner {
         if (view.mode === 'flying' && view.agl < 15) run.lowTime += dt;
         if (run.lowTime >= def.target) ev.push(this.finish(run, 'done'));
         break;
+      case 'summit': {
+        if (def.targetZone && view.mode === 'ground') {
+          const d = Math.hypot(view.pos.x - def.targetZone.x, view.pos.z - def.targetZone.z);
+          if (d <= def.targetZone.r) ev.push(this.finish(run, 'done'));
+        }
+        break;
+      }
       case 'landing': {
         if (landed && def.targetZone) {
           const d = Math.hypot(landed.x - def.targetZone.x, landed.z - def.targetZone.z);
@@ -567,6 +766,10 @@ export class ActivityRunner {
         return `${run.lowTime.toFixed(1)} s / ${def.target} s`;
       case 'landing':
         return def.targetZone ? `Zone cible : ${def.targetZone.name} (r ${def.targetZone.r} m)` : 'Zone cible';
+      case 'summit':
+        return def.targetZone
+          ? `Sommet : ${def.targetZone.name} · ${Math.round(Math.hypot(view.pos.x - def.targetZone.x, view.pos.z - def.targetZone.z))} m`
+          : 'Sommet';
     }
   }
 }
