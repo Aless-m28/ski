@@ -79,6 +79,8 @@ export interface StepContext {
   probe: CollisionProbe | null;
   /** Courants aeriens en (x, y, z) : ecrit l'acceleration dans `out`, retourne false si aucun. */
   airAt: (x: number, y: number, z: number, out: Vec3) => boolean;
+  /** Vent horizontal (m/s) : derive le wingsuit et le parapente (vitesse relative a l'air). */
+  wind?: { x: number; z: number };
   /** Rayon de la zone d'atterrissage sous (x, z), 0 si aucune. */
   landingRadiusAt: (x: number, z: number) => number;
 }

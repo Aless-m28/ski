@@ -33,6 +33,7 @@ export function applyQuality(q: QualityName, notifyStreamer: boolean, g: Game) :
       shadowMapSize: preset.shadowMapSize,
       shadowRadius: preset.shadowRadius,
     });
+    g.fogBase = preset.fogDensity;
     g.scene.fog = new THREE.FogExp2(g.sky.fogColor().getHex(), preset.fogDensity);
     g.streamer.quality = { ...preset.stream };
     g.posts.setOptions(preset.post);

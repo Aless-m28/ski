@@ -5,7 +5,6 @@ import { DISCIPLINE_META } from '../equipment/Equipment';
 import { DIFFICULTY_META, TRAIL_TYPE_LABEL } from '../world/Trails';
 import { ZONE_LEVEL, type Totals } from '../progression/Progression';
 
-/** Barre des disciplines : touche, etat (active / possible / bloquee) et equipement. */
 export function updateDisciplineHud(g: Game): void {
   const chips: DisciplineChip[] = [];
   for (const id of DISCIPLINE_IDS) {
@@ -91,6 +90,8 @@ export function updateTrailHud(g: Game): void {
 export function refreshMenu(g: Game): void {
   g.menu.setState(g.settings.data.camera, g.settings.data.quality, g.settings.data.sensitivity, g.checkpoint?.name ?? null);
   g.menu.setSettings(g.settings);
+  g.menu.setWeather(g.settings.data.weather, g.weather.snap.weather, g.weather.snap.hour);
+  g.menu.setAudio(g.settings.data.audio);
   g.menu.setGuide(g.guide?.dest.id ?? null);
   g.menu.setSave(g.save.profiles(), g.save.activeId());
   g.menu.setPadStatus(g.padStatusText());

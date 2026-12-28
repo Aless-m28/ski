@@ -2,9 +2,12 @@ import { MASSIFS, WORLD } from '../world/WorldConfig';
 import { clamp, smoothstep } from '../world/Random';
 import type { Heightfield } from '../world/Heightfield';
 
-/** Taille (px) du canevas de la carte et resolution de la grille de relief. */
+/** Repere logique de la carte (px). */
 export const MAP_SIZE = 720;
-export const MAP_GRID = 200;
+/** Resolution de la grille de relief : 1024 (au lieu de 200) pour un zoom x6 net. */
+export const MAP_GRID = 1024;
+/** Taille reelle de l'image de fond (px) : 2048 pour rester net a x6. */
+export const MAP_BASE_PX = 2048;
 
 /**
  * Fond de carte topographique : relief ombre (rampe hypsometrique, lacs),
@@ -68,11 +71,14 @@ export function buildMapBase(hf: Heightfield): HTMLCanvasElement {
     }
     octx.putImageData(img, 0, 0);
     const base = document.createElement('canvas');
-    base.width = MAP_SIZE;
-    base.height = MAP_SIZE;
+    base.width = MAP_BASE_PX;
+    base.height = MAP_BASE_PX;
     const bctx = base.getContext('2d')!;
     bctx.imageSmoothingEnabled = true;
-    bctx.drawImage(off, 0, 0, MAP_SIZE, MAP_SIZE);
+    bctx.drawImage(off, 0, 0, MAP_BASE_PX, MAP_BASE_PX);
+    // Annotations dessinees dans le repere logique (0..MAP_SIZE) puis agrandies.
+    const k = MAP_BASE_PX / MAP_SIZE;
+    bctx.scale(k, k);
 
     // Noms des massifs.
     bctx.textAlign = 'center';
@@ -113,4 +119,3 @@ export function buildMapBase(hf: Heightfield): HTMLCanvasElement {
 
     return base;
 }
-
