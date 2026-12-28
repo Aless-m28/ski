@@ -62,6 +62,7 @@ export function onResize(g: Game) : void {
 
 export function updateWorldStreaming(g: Game) : void {
     const cam = g.rig.camera;
+    if (!g.liftSys.ride()) g.rig.lateral = 0;
     g.streamer.update(cam.position.x, cam.position.z, g.elapsed);
     const v = g.liftSys.ride() ? g.rideView : g.dm.view();
     g.sky.update(cam, v.pos.x, v.pos.y, v.pos.z);

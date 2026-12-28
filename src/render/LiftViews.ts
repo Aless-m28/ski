@@ -90,7 +90,7 @@ export class LiftViews {
   private readonly woodDark = mat(0x5b3a20, { roughness: 0.9 });
   private readonly snow = mat(0xf4f8fd, { roughness: 0.92 });
   private readonly glass = mat(0x1d2b3a, { roughness: 0.15, metalness: 0.6 });
-  private readonly cableMat = mat(0x2b2f36, { metalness: 0.6, roughness: 0.45 });
+  private readonly cableMat = mat(0x3d444e, { metalness: 0.5, roughness: 0.55 });
   private readonly railMat = mat(0x3a3f47, { metalness: 0.65, roughness: 0.4 });
   private readonly beltMat = mat(0x24344a, { roughness: 0.75 });
 
@@ -367,11 +367,12 @@ export class LiftViews {
       const geo = new THREE.BufferGeometry().setFromPoints(arr);
       const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x2b2f36 }));
       parent.add(line);
-      // Cable principal epais (cylindres fins) pour la lisibilite de loin.
-      for (let i = 1; i <= 10; i++) {
-        const a = arr[Math.round(((i - 1) / 10) * pts)];
-        const b = arr[Math.round((i / 10) * pts)];
-        parent.add(strut(a, b, 0.09, this.cableMat));
+      // Cable principal tres fin (cylindres) pour la lisibilite de loin : un rayon
+      // de quelques centimetres suffit et evite qu'un cable ne traverse la camera.
+      for (let i = 1; i <= 20; i++) {
+        const a = arr[Math.round(((i - 1) / 20) * pts)];
+        const b = arr[Math.round((i / 20) * pts)];
+        parent.add(strut(a, b, 0.035, this.cableMat));
       }
     }
   }
