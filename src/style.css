@@ -454,8 +454,309 @@ table.keys td:last-child {
   margin-top: 8px;
 }
 
+/* ------------------------------------------------------ Disciplines / activite */
+
+.hud-activity {
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  transform: translateX(-50%);
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent-2);
+  border-radius: 12px;
+  padding: 8px 18px;
+  text-align: center;
+  min-width: 250px;
+  max-width: 46vw;
+}
+
+.act-name {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.act-progress {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--accent-2);
+}
+
+.act-info {
+  font-size: 11.5px;
+  color: var(--ink-dim);
+}
+
+.hud-disc {
+  position: absolute;
+  right: 18px;
+  bottom: 58px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-end;
+}
+
+.disc-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 3px 9px 3px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 172px;
+  color: var(--ink);
+}
+
+.disc-chip b {
+  display: inline-block;
+  min-width: 20px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  padding: 1px 4px;
+  font-size: 11px;
+}
+
+.disc-chip .disc-name {
+  flex: 1;
+}
+
+.disc-chip i {
+  font-style: normal;
+  font-weight: 800;
+}
+
+.disc-chip.current {
+  border-color: var(--accent);
+  background: rgba(255, 138, 42, 0.24);
+  color: #ffe3c8;
+}
+
+.disc-chip.current i {
+  color: var(--accent);
+}
+
+.disc-chip.ok i {
+  color: #7fe0a8;
+}
+
+.disc-chip.ok {
+  opacity: 0.86;
+}
+
+.disc-chip.blocked {
+  opacity: 0.48;
+}
+
+.disc-chip.blocked i {
+  color: #ff9a8a;
+}
+
+/* ----------------------------------------------------------- Menu : onglets */
+
+.tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+
+.tabs button.active {
+  background: rgba(255, 138, 42, 0.26);
+  border-color: var(--accent);
+  color: #ffe3c8;
+}
+
+.menu-grid .span-2 {
+  grid-column: 1 / -1;
+}
+
+.key-rows {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 18px;
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.key-row .key-name {
+  flex: 1;
+  color: var(--ink-dim);
+}
+
+.key-row .key-code {
+  display: inline-block;
+  min-width: 30px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-weight: 700;
+}
+
+.key-row button {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+.key-row.capturing .key-code {
+  border-color: var(--accent);
+  color: var(--accent-2);
+}
+
+.equip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px 20px;
+}
+
+.equip-group h4 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.equip-group .stat-labels {
+  color: var(--ink-dim);
+  font-size: 11.5px;
+  margin-bottom: 6px;
+}
+
+.equip-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.equip-item.equipped {
+  border-color: var(--accent);
+  background: rgba(255, 138, 42, 0.14);
+}
+
+.equip-item .eq-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.equip-item .eq-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.equip-item .eq-rarity {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.equip-item .eq-stats {
+  display: flex;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.eq-stat {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.eq-stat span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #4fc3ff, #ffd23f);
+}
+
+.equip-item button {
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.act-list {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px 14px;
+}
+
+.act-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  padding: 7px 10px;
+}
+
+.act-row.current {
+  border-color: var(--accent-2);
+  background: rgba(255, 210, 63, 0.1);
+}
+
+.act-row .act-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.act-row .act-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.act-row .act-desc {
+  font-size: 11.5px;
+  color: var(--ink-dim);
+  line-height: 1.3;
+}
+
+.act-row .act-meta {
+  font-size: 11px;
+  color: var(--accent-2);
+  margin-top: 2px;
+}
+
+.act-row button {
+  padding: 6px 11px;
+  font-size: 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
 @media (max-width: 860px) {
   .menu-grid {
+    grid-template-columns: 1fr;
+  }
+  .equip-grid,
+  .act-list,
+  .key-rows {
     grid-template-columns: 1fr;
   }
   .hud-help {
