@@ -198,8 +198,14 @@ export class Game {
   private disposed = false;
   private soundOn = true;
   private lastPrompt = '';
+  private inThermal = false;
   private distanceAccum = 0;
   private trailTimer = 0;
+  /** Résolution adaptative : facteur appliqué au-dessus de l'échelle du preset. */
+  private renderScale = 1;
+  private perfTimer = 0;
+  private perfFrames = 0;
+  private perfGoodTime = 0;
 
   constructor(private readonly ui: GameUI) {}
 
@@ -331,8 +337,23 @@ export class Game {
   };
 
   private currentDpr(): number {
-    const max = this.tier === 'low' ? 1 : this.tier === 'medium' ? 1.15 : 1.3;
-    return Math.min(window.devicePixelRatio || 1, max);
+    // Échelle interne par preset (appliquée même sur un écran dpr = 1) :
+    // bas 0.80, moyen 0.90, élevé 1.00, puis résolution adaptative en jeu.
+    const scale = this.tier === 'low' ? 0.8 : this.tier === 'medium' ? 0.9 : 1.0;
+    const max = this.tier === 'low' ? 1 : this.tier === 'medium' ? 1.25 : 1.5;
+    return Math.min(window.devicePixelRatio || 1, max) * scale * this.renderScale;
+  }
+
+  /** Applique la résolution interne courante sans reconstruire la scène. */
+  private applyResolution(): void {
+    if (!this.renderer || !this.cameraRig || !this.postfx) return;
+    const dpr = this.currentDpr();
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, false);
+    this.cameraRig.setAspect(w / h);
+    this.postfx.setSize(w, h, dpr);
   }
 
   /** Reconstruit le relief avec la finesse et le shader du preset courant. */
@@ -351,6 +372,10 @@ export class Game {
     this.resolveQuality();
     if (!this.renderer || !this.cameraRig) return;
     const low = this.tier === 'low';
+    this.renderScale = 1;
+    this.perfTimer = 0;
+    this.perfFrames = 0;
+    this.perfGoodTime = 0;
     const dpr = this.currentDpr();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -360,8 +385,8 @@ export class Game {
     this.postfx?.setTier(this.tier);
     this.weatherFx?.setQuality(low);
     if (this.sun) {
-      const size = this.tier === 'high' ? 2048 : 1024;
-      const ext = low ? 62 : this.tier === 'medium' ? 80 : 94;
+      const size = this.tier === 'high' ? 1536 : 1024;
+      const ext = low ? 62 : this.tier === 'medium' ? 74 : 86;
       this.sun.castShadow = !low;
       this.sun.shadow.mapSize.set(size, size);
       this.sun.shadow.camera.left = -ext;
@@ -399,7 +424,7 @@ export class Game {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.98;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setClearColor(0x0c1c2e, 1);
     const dpr = this.currentDpr();
     renderer.setPixelRatio(dpr);
@@ -496,6 +521,7 @@ export class Game {
     if (this.mapOpen) return; // la carte fige la scène (dernière image conservée derrière le voile)
     let dt = (now - this.lastFrame) / 1000;
     this.lastFrame = now;
+    const rawDt = dt;
     if (!Number.isFinite(dt) || dt < 0) dt = 1 / 60;
     dt = Math.min(dt, 0.05);
 
@@ -531,6 +557,31 @@ export class Game {
     this.ui.setMenuConditions(this.skyState.short, this.skyState.tempC, this.clock.minutes);
     this.renderer.info.reset();
     this.postfx.render(dt);
+
+    // Résolution adaptative en jeu : vise ~60 i/s sur PC modeste sans dégrader les menus.
+    if (stateUi === 'playing' && !document.hidden && rawDt > 0 && rawDt < 1) {
+      this.perfTimer += rawDt;
+      this.perfFrames += 1;
+      if (this.perfTimer >= 2.5) {
+        const fps = this.perfFrames / this.perfTimer;
+        if (fps < 48 && this.renderScale > 0.55) {
+          this.renderScale = Math.max(0.55, this.renderScale - 0.1);
+          this.perfGoodTime = 0;
+          this.applyResolution();
+        } else if (fps > 57) {
+          this.perfGoodTime += this.perfTimer;
+          if (this.perfGoodTime >= 6 && this.renderScale < 1) {
+            this.renderScale = Math.min(1, this.renderScale + 0.05);
+            this.perfGoodTime = 0;
+            this.applyResolution();
+          }
+        } else {
+          this.perfGoodTime = 0;
+        }
+        this.perfTimer = 0;
+        this.perfFrames = 0;
+      }
+    }
   };
 
   private stepPlaying(dt: number): void {
@@ -741,7 +792,7 @@ export class Game {
     s.offTrail = false;
     const flying = sp.kind === 'wingsuit' || sp.kind === 'paraglider';
     if (sp.status === 'ready') s.status = 'ready';
-    else if (sp.status === 'crashed') s.status = 'crashed';
+    else if (sp.status === 'crashed' || sp.status === 'falling') s.status = 'crashed';
     else if (sp.status === 'landed' || sp.status === 'finished') s.status = 'finished';
     else s.status = flying ? 'airborne' : 'skiing';
   }
@@ -766,9 +817,19 @@ export class Game {
       steps++;
       const events = stepSport(sp, zone, input, FIXED_STEP, gates);
       for (const ev of events) this.handleSportEvent(ev);
-      if (this.ui.getState() !== 'playing' || sp.status === 'crashed' || sp.status === 'landed' || sp.status === 'finished') break;
+      if (this.ui.getState() !== 'playing' || sp.status === 'falling' || sp.status === 'crashed' || sp.status === 'landed' || sp.status === 'finished') break;
     }
     if (this.ui.getState() !== 'playing') return;
+
+    // Lecture du vol : signaler l'entrée dans un thermique qui porte.
+    if (sp.kind === 'paraglider' && sp.status === 'active') {
+      if (sp.thermal > 0.45 && !this.inThermal) {
+        this.inThermal = true;
+        this.ui.showToast(`Thermique ! ${sp.vy >= 0 ? '+' : ''}${sp.vy.toFixed(1)} m/s — spirale pour monter`, 'good', 2200);
+      } else if (sp.thermal < 0.05) {
+        this.inThermal = false;
+      }
+    }
 
     if (act && !act.done) {
       if (sp.status !== 'ready') {
@@ -846,7 +907,7 @@ export class Game {
         this.audio.onRecover();
         this.shake(0.18);
         if (act && !act.done) act.gatesPassed = sp.climbIndex;
-        this.ui.showToast('Endurance épuisée : deux prises perdues', 'warn', 1800);
+        this.ui.showToast('Chute amortie par la corde : deux prises perdues', 'warn', 2000);
         break;
       }
       case 'land': {
@@ -857,7 +918,8 @@ export class Game {
         this.audio.onCrash();
         this.shake(0.62);
         if (act && !act.done) {
-          this.finishActivity(false, 'Chute à l’atterrissage');
+          const climb = sp.kind === 'alpinism';
+          this.finishActivity(false, climb ? 'Chute de la paroi' : 'Chute à l’atterrissage');
         } else {
           this.ui.showToast('Chute ! Appuie sur Saut pour repartir', 'warn', 1800);
         }
@@ -1067,6 +1129,7 @@ export class Game {
     this.accumulator = 0;
     this.powder.reset();
     this.lastPrompt = '';
+    this.inThermal = false;
     this.syncStateFromSpecial();
     this.cameraRig.snap(this.state, 'play');
     this.syncAudioScene(true);
@@ -1739,7 +1802,7 @@ export class Game {
         altitude: sp.y,
         progress: prog,
         offTrail: sp.thermal > 0.1,
-        crashed: sp.status === 'crashed',
+        crashed: sp.status === 'crashed' || sp.status === 'falling',
         ready: sp.status === 'ready',
         trailName: act ? act.def.name : zone.name,
         difficultyLabel: act ? `DÉFI · ${spec.short}` : zone.short,
@@ -1756,6 +1819,15 @@ export class Game {
         credits: this.progress.data.credits,
         gps: gpsHud,
         activity: hAct,
+        wind:
+          sp.kind === 'paraglider' && sp.status !== 'ready' && sp.status !== 'finished'
+            ? {
+                relative: wrapAngle(Math.atan2(sp.windX, sp.windZ) - sp.yaw),
+                speedKmh: Math.hypot(sp.windX, sp.windZ) * 3.6,
+                thermal: sp.thermal,
+                climb: sp.vy,
+              }
+            : null,
       });
       this.ui.drawMinimap({ x: sp.x, z: sp.z, yaw: sp.yaw, speed: sp.speed });
       return;
@@ -1812,7 +1884,10 @@ export class Game {
       const zone = this.specialZone;
       let text = '';
       let mode: 'ready' | 'crash' = 'ready';
-      if (sp.status === 'crashed') {
+      if (sp.status === 'falling') {
+        text = sp.fallHard ? 'Chute ! Accroche-toi…' : 'La corde te retient…';
+        mode = 'crash';
+      } else if (sp.status === 'crashed') {
         text = 'Chute ! Appuie sur Saut pour repartir';
         mode = 'crash';
       } else if (sp.status === 'landed' || sp.status === 'finished') {
@@ -1829,17 +1904,22 @@ export class Game {
         text = readyText[sp.kind];
       } else if (sp.status === 'active') {
         if (sp.kind === 'alpinism') {
-          if (sp.stamina < 0.3) text = 'Endurance basse : freine pour te reposer';
-          else {
-            const hold = zone.holds?.[Math.min(sp.climbIndex, (zone.holds?.length ?? 1) - 1)];
-            if (hold?.side === 1) text = 'Prise à droite : incline à droite + avant';
-            else if (hold?.side === -1) text = 'Prise à gauche : incline à gauche + avant';
-            else text = 'Prise au centre : pousse vers l’avant';
+          const idx = Math.min(sp.climbIndex, (zone.holds?.length ?? 1) - 1);
+          const sideWord = (side: number): string => (side < 0 ? 'gauche' : side > 0 ? 'droite' : 'centre');
+          const primary = zone.holds?.[idx];
+          const alt = zone.altHolds?.[idx];
+          if (sp.stamina < 0.28) text = 'Endurance basse : freine pour te reposer';
+          else if (primary && alt) {
+            text = `${sideWord(primary.side)} (sûre) ou ${sideWord(alt.side)} (rapide) + avant · frein : repos`;
+          } else if (primary) {
+            text = `Prise à ${sideWord(primary.side)} + avant`;
           }
         } else if (sp.kind === 'wingsuit') {
           text = 'Avant : plonger · Frein : freiner · Vise les anneaux';
         } else if (sp.kind === 'paraglider') {
-          text = 'Frein : descendre · Vire pour spiraler au-dessus de la cible';
+          text = sp.thermal > 0.15
+            ? 'Thermique : spirale pour monter · Avant : accélérer · Frein : atterrir'
+            : 'Vise un thermique (▲) et spirale pour monter · Frein : atterrir';
         } else if (sp.kind === 'iceskate') {
           text = 'Pousse pour accélérer · Frein pour l’arrêt hockey';
         } else {

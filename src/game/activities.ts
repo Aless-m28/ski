@@ -29,12 +29,20 @@ export interface Thermal {
   lift: number;
 }
 
+export interface WindField {
+  /** Vent horizontal (m/s) soufflant vers +x et +z. */
+  x: number;
+  z: number;
+}
+
 export interface ClimbHold {
   x: number;
   y: number;
   z: number;
   /** Décalage latéral demandé (-1, 0, 1). */
   side: number;
+  /** Prise alternative : plus rapide mais plus coûteuse en endurance. */
+  alt?: boolean;
 }
 
 export interface SportZone {
@@ -57,10 +65,13 @@ export interface SportZone {
   landing?: { x: number; z: number; r: number; y: number };
   rings?: Ring3D[];
   thermals?: Thermal[];
+  wind?: WindField;
   gates?: Gate[];
   slalomGates?: Gate[];
   rails?: Gate[];
   holds?: ClimbHold[];
+  /** Prises alternatives à chaque étage (même rangée que holds[i]). */
+  altHolds?: ClimbHold[];
   climbHeight?: number;
 }
 
@@ -172,7 +183,7 @@ function ringRoute(
     const ground = heightAt(x, z);
     let y: number;
     if (mode === 'linear') y = ay + (by - ay) * t;
-    else if (mode === 'glide') y = ay - dist * t * 0.19;
+    else if (mode === 'glide') y = ay - dist * t * 0.14;
     else y = ground + clearance;
     y = Math.max(ground + Math.min(clearance, 12), y);
     return { x, y: Math.max(y, ground + 10), z, r: radius };
@@ -238,9 +249,11 @@ function buildZones(): SportZone[] {
       landing: { x: lx, z: lz, r: 28, y: landY },
       rings: ringRoute(sx, sz, startY, lx, lz, landY, [0.16, 0.33, 0.5, 0.67, 0.84], 'glide', 20, 15),
       thermals: [
-        { x: 353, z: -176, r: 62, lift: 2.6 },
-        { x: 232, z: 64, r: 58, lift: 2.4 },
+        { x: 340, z: -190, r: 64, lift: 4.4 },
+        { x: 228, z: 50, r: 60, lift: 4.0 },
       ],
+      // Vent d'ouest-sud-ouest : pousse vers l'est et le nord, plus fort en altitude.
+      wind: { x: 2.3, z: 1.7 },
     });
   }
 
@@ -361,6 +374,7 @@ function buildZones(): SportZone[] {
     const sz = -120;
     const baseY = heightAt(sx, sz);
     const holds: ClimbHold[] = [];
+    const altHolds: ClimbHold[] = [];
     const n = 16;
     // La dalle est inclinée vers l'amont : les prises suivent sa face avant.
     const tilt = -Math.atan2(6, 46);
@@ -370,6 +384,9 @@ function buildZones(): SportZone[] {
       const localZ = 0.7;
       const wz = sz + Math.sin(tilt) * hy + Math.cos(tilt) * localZ;
       holds.push({ x: sx + side * 1.85 + Math.sin(i * 1.3) * 0.45, y: hy, z: wz, side });
+      // Deuxième prise à la même hauteur, de l'autre côté : libre au joueur.
+      const altSide = side === 0 ? (Math.floor(i / 2) % 2 === 0 ? -1 : 1) : 0;
+      altHolds.push({ x: sx + altSide * 1.85 + Math.sin(i * 1.7 + 0.8) * 0.4, y: hy + 0.12, z: wz, side: altSide, alt: true });
     }
     zones.push({
       id: 'voie-cristaux',
@@ -386,6 +403,7 @@ function buildZones(): SportZone[] {
       baseY,
       climbHeight: 46,
       holds,
+      altHolds,
     });
   }
 

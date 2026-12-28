@@ -69,7 +69,8 @@ export function createPostFX(
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const target = new THREE.WebGLRenderTarget(Math.max(2, size.x), Math.max(2, size.y), {
     type: THREE.HalfFloatType,
-    samples: lowPower ? 0 : 2,
+    // Pas de MSAA HalfFloat (très coûteux en 1792×850) : la finesse vient de la résolution interne.
+    samples: 0,
     depthBuffer: true,
   });
   const composer = new EffectComposer(renderer, target);
@@ -102,9 +103,9 @@ export function createPostFX(
 
   const setTier = (tier: 'low' | 'medium' | 'high'): void => {
     bloom.enabled = tier !== 'low';
-    bloom.strength = tier === 'high' ? 0.22 : tier === 'medium' ? 0.17 : 0;
-    grade.uniforms.uVignette.value = tier === 'high' ? 0.36 : tier === 'medium' ? 0.32 : 0.24;
-    grade.uniforms.uGrain.value = tier === 'high' ? 0.016 : tier === 'medium' ? 0.013 : 0.008;
+    bloom.strength = tier === 'high' ? 0.2 : tier === 'medium' ? 0.11 : 0;
+    grade.uniforms.uVignette.value = tier === 'high' ? 0.34 : tier === 'medium' ? 0.27 : 0.2;
+    grade.uniforms.uGrain.value = tier === 'high' ? 0.014 : tier === 'medium' ? 0.011 : 0.007;
   };
 
   return {

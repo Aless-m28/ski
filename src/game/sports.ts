@@ -7,7 +7,7 @@ import type { DisciplineId } from './disciplines';
 import { LAKE, iceHeightAt, type ClimbHold, type Gate, type SportZone } from './activities';
 
 export type SpecialKind = 'wingsuit' | 'paraglider' | 'snowmobile' | 'mountainbike' | 'iceskate' | 'alpinism';
-export type SportStatus = 'ready' | 'active' | 'crashed' | 'landed' | 'finished';
+export type SportStatus = 'ready' | 'active' | 'falling' | 'crashed' | 'landed' | 'finished';
 
 export interface SportInput {
   steer: number;
@@ -37,9 +37,20 @@ export interface SportState {
   climbProgress: number;
   climbSide: number;
   climbTimer: number;
+  /** Escalade : court délai après une prise pour laisser le temps de changer de main. */
+  climbGrace: number;
+  /** Escalade : prise alternative choisie pour la rangée en cours / la rangée précédente. */
+  climbAlt: boolean;
+  climbPrevAlt: boolean;
+  /** Escalade : chute en cours (distance parcourue, chute au sol ou amortie par la corde). */
+  fallDist: number;
+  fallHard: boolean;
   stamina: number;
   pitch: number;
   thermal: number;
+  /** Vent horizontal courant (m/s), renseigné pour le parapente. */
+  windX: number;
+  windZ: number;
   iceSlide: number;
   landAccuracy: number;
   crashTime: number;
@@ -81,9 +92,16 @@ export function createSportState(kind: SpecialKind, zone: SportZone): SportState
     climbProgress: 0,
     climbSide: 0,
     climbTimer: 0,
+    climbGrace: 0,
+    climbAlt: false,
+    climbPrevAlt: false,
+    fallDist: 0,
+    fallHard: false,
     stamina: 1,
     pitch: 0,
     thermal: 0,
+    windX: 0,
+    windZ: 0,
     iceSlide: 0,
     landAccuracy: 0,
     crashTime: 0,
@@ -109,9 +127,16 @@ export function resetSportState(st: SportState, zone: SportZone): void {
   st.climbProgress = 0;
   st.climbSide = 0;
   st.climbTimer = 0;
+  st.climbGrace = 0;
+  st.climbAlt = false;
+  st.climbPrevAlt = false;
+  st.fallDist = 0;
+  st.fallHard = false;
   st.stamina = 1;
   st.pitch = 0;
   st.thermal = 0;
+  st.windX = 0;
+  st.windZ = 0;
   st.iceSlide = 0;
   st.landAccuracy = 0;
   st.crashTime = 0;
@@ -376,38 +401,63 @@ function airStep(st: SportState, zone: SportZone, input: SportInput, dt: number,
     st.pitch = flare > 0 ? flare : -dive * 0.75;
     st.thermal = 0;
   } else {
-    // Parapente : voile stable, frein = plus lent et plus de taux de chute, virage appuyé = spirale.
-    const speedH = 12.2 * (1 - 0.34 * brake);
-    const spiral = Math.abs(steer) > 0.55 && brake > 0.35 && st.y - heightAt(st.x, st.z) > 8;
-    const sinkBase = 2.35 + 1.3 * brake + Math.abs(steer) * 0.7 + (spiral ? 3.2 : 0);
+    // Parapente : barre (avant) pour accélérer, frein (arrière) pour ralentir et atterrir,
+    // virage à plat, spirale engagée frein + inclinaison. Les thermiques portent vraiment
+    // au coeur et le vent de la zone dérive la trajectoire (plus fort en altitude).
+    const baseY = zone.start.y ?? heightAt(zone.start.x, zone.start.z);
+    const groundAlt = st.y - heightAt(st.x, st.z);
+    const speedBar = forward > 0.15 ? forward : 0;
+    const brakeIn = brake > 0.15 ? brake : 0;
+    const spiral = Math.abs(steer) > 0.55 && brakeIn > 0.35 && groundAlt > 8;
+    const speedH = clamp(12.4 + 2.0 * speedBar - 3.6 * brakeIn, 7.5, 15.5);
+    const sinkBase = 1.55 + 0.85 * speedBar + 1.5 * brakeIn + Math.abs(steer) * 0.35 + (spiral ? 2.6 : 0);
+
     let lift = 0;
     let thermal = 0;
     for (const th of zone.thermals ?? []) {
       const d = Math.hypot(st.x - th.x, st.z - th.z);
       if (d < th.r) {
         const k = 1 - d / th.r;
-        const gain = th.lift * (0.35 + 0.65 * k);
+        const core = clamp(1 - d / (th.r * 0.6), 0, 1);
+        const gain = th.lift * (0.42 + 0.68 * k) * (0.78 + 0.48 * core);
         lift += gain;
-        thermal = Math.max(thermal, k);
+        thermal = Math.max(thermal, clamp(0.35 + 0.65 * core, 0, 1));
       }
     }
     st.thermal = thermal;
-    st.yaw += steer * (0.72 + (spiral ? 0.5 : 0)) * dt;
+
+    const wind = zone.wind;
+    const altK = 1 + 0.45 * clamp((st.y - baseY) / 140, 0, 1);
+    const gust = 1 + Math.sin(st.time * 0.55 + st.x * 0.01) * 0.12;
+    const wx = (wind?.x ?? 0) * altK * gust;
+    const wz = (wind?.z ?? 0) * altK * gust;
+    st.windX = wx;
+    st.windZ = wz;
+
+    const turnRate = 0.82 + 0.28 * (1 - clamp(speedH / 14, 0, 1)) + (spiral ? 0.55 : 0);
+    st.yaw += steer * turnRate * dt;
+
+    // La masse d'air suit le cap avec inertie ; le vent s'ajoute à la vitesse sol.
     const yawX = Math.sin(st.yaw);
     const yawZ = Math.cos(st.yaw);
-    const align = 1 - Math.exp(-2.2 * dt);
-    const cur = Math.hypot(st.vx, st.vz) || 1;
-    const dx = st.vx / cur;
-    const dz = st.vz / cur;
+    const airX = st.vx - wx;
+    const airZ = st.vz - wz;
+    const curAir = Math.hypot(airX, airZ);
+    const dx = curAir > 0.2 ? airX / curAir : yawX;
+    const dz = curAir > 0.2 ? airZ / curAir : yawZ;
+    const align = 1 - Math.exp(-(3.1 + 0.9 * brakeIn) * dt);
     let nx = dx + (yawX - dx) * align;
     let nz = dz + (yawZ - dz) * align;
     const nl = Math.hypot(nx, nz) || 1;
     nx /= nl;
     nz /= nl;
-    st.vx = nx * speedH;
-    st.vz = nz * speedH;
-    st.vy = clamp(-sinkBase + lift, -8.5, 2.4);
-    st.pitch = brake > 0.15 || flipSign(st.vy) < 0 ? brake : 0;
+    // La vitesse propre tend vers la vitesse de la voile, le vent s'ajoute ensuite.
+    const airSpeed = curAir + (speedH - curAir) * (1 - Math.exp(-2.2 * dt));
+    st.vx = nx * airSpeed + wx;
+    st.vz = nz * airSpeed + wz;
+    const targetVy = clamp(-sinkBase + lift, -8.5, 5.6);
+    st.vy += (targetVy - st.vy) * (1 - Math.exp(-1.6 * dt));
+    st.pitch = clamp(brakeIn * 0.8 - speedBar * 0.5, -0.6, 0.8);
   }
   st.x += st.vx * dt;
   st.z += st.vz * dt;
@@ -418,8 +468,10 @@ function airStep(st: SportState, zone: SportZone, input: SportInput, dt: number,
   const rings = zone.rings ?? [];
   if (rings.length > 0 && st.nextCheckpoint < rings.length) {
     const r = rings[st.nextCheckpoint];
-    const d = Math.hypot(st.x - r.x, st.y - r.y, st.z - r.z);
-    if (d <= r.r + 2.5) {
+    // Anneau : passage dans le disque (tolérance latérale et verticale pour un vol maniable).
+    const dh = Math.hypot(st.x - r.x, st.z - r.z);
+    const dv = Math.abs(st.y - r.y);
+    if (dh <= r.r + 2.0 && dv <= 7.5) {
       events.push({ type: 'ring', index: st.nextCheckpoint });
       st.nextCheckpoint += 1;
     }
@@ -455,7 +507,7 @@ function airStep(st: SportState, zone: SportZone, input: SportInput, dt: number,
     const impact = -st.vy;
     const speed = Math.hypot(st.vx, st.vz);
     const accuracy = land ? clamp(1 - dLand / land.r, 0, 1) : 0;
-    const hard = wingsuit ? impact > 15.5 || speed > 28 : impact > 4.4 || speed > 12.5;
+    const hard = wingsuit ? impact > 15.5 || speed > 28 : impact > 5.2 || speed > 13.4;
     const ok = !!land && dLand <= land.r && !hard;
     st.landAccuracy = ok ? accuracy : 0;
     st.vy = 0;
@@ -475,12 +527,9 @@ function airStep(st: SportState, zone: SportZone, input: SportInput, dt: number,
   void ground;
 }
 
-function flipSign(v: number): number {
-  return v >= 0 ? 1 : -1;
-}
-
 function climbStep(st: SportState, zone: SportZone, input: SportInput, dt: number, events: SportEvent[]): void {
   const holds = zone.holds ?? [];
+  const alts = zone.altHolds ?? [];
   const n = holds.length;
   const baseY = zone.baseY ?? heightAt(zone.start.x, zone.start.z);
   const steer = clamp(input.steer, -1, 1);
@@ -495,69 +544,170 @@ function climbStep(st: SportState, zone: SportZone, input: SportInput, dt: numbe
       st.status = 'active';
       st.climbIndex = 0;
       st.climbProgress = 0;
+      st.climbAlt = false;
+      st.climbPrevAlt = false;
+      st.fallDist = 0;
+      st.fallHard = false;
+      st.climbGrace = 0.12;
       st.stamina = 1;
       events.push({ type: 'start' });
     } else {
       return;
     }
   }
-  if (st.status !== 'active' || n === 0) return;
-  st.time += dt;
+  if (n === 0) return;
 
+  // Chute en cours : la corde amortit après ~4 m, ou le grimpeur touche le sol.
+  if (st.status === 'falling') {
+    st.time += dt;
+    st.vy -= 9.8 * dt;
+    st.y += st.vy * dt;
+    st.fallDist += Math.max(0, -st.vy * dt);
+    st.speed = 0;
+    st.pitch = 0;
+    if (st.fallHard) {
+      if (st.y <= baseY + 0.15) {
+        st.y = baseY + 0.15;
+        st.x = zone.start.x;
+        st.z = zone.start.z;
+        st.vx = 0;
+        st.vz = 0;
+        st.vy = 0;
+        st.climbProgress = 0;
+        st.climbTimer = 0;
+        st.climbAlt = false;
+        st.climbPrevAlt = false;
+        st.status = 'crashed';
+        st.crashTime = 0;
+        events.push({ type: 'crash' });
+      }
+      return;
+    }
+    if (st.fallDist >= 4.2 || st.y <= baseY + 0.15) {
+      st.vy = 0;
+      st.status = 'active';
+      st.climbIndex = Math.max(0, st.climbIndex - 2);
+      st.climbProgress = 0;
+      st.climbTimer = 0;
+      st.climbGrace = 0.12;
+      st.climbAlt = false;
+      st.climbPrevAlt = false;
+      st.stamina = Math.max(0.28, st.stamina - 0.18);
+      const h = holds[st.climbIndex];
+      st.x = h.x;
+      st.z = h.z;
+      st.y = baseY + Math.max(0, h.y - 1.35);
+      events.push({ type: 'slip' });
+    }
+    return;
+  }
+  if (st.status !== 'active') return;
+  st.time += dt;
+  st.climbGrace = Math.max(0, st.climbGrace - dt);
   if (st.climbIndex >= n) return;
-  const need = holds[st.climbIndex].side;
-  const matched = need === 0 ? Math.abs(steer) < 0.5 : steer * need > 0.35;
+
+  const idx = st.climbIndex;
+  const primary = holds[idx];
+  const alt = alts[idx];
+  const chosenSide = Math.abs(steer) < 0.32 ? 0 : steer > 0 ? 1 : -1;
+  const primarySide = primary.side;
+  const altSide = alt ? alt.side : primarySide;
+  const locked = st.climbProgress > 0.001;
+  // Une prise engagée reste tenue ; seul un nouveau mouvement à vide fait glisser la main.
+  const targetSide = locked ? (st.climbAlt ? altSide : primarySide) : chosenSide;
+  const matched = targetSide === primarySide || (!!alt && targetSide === altSide);
+  const wantsAlt = !!alt && targetSide === altSide && targetSide !== primarySide;
 
   if (brake > 0.25) {
-    // Repos sur les prises : l'endurance remonte.
-    st.stamina = clamp(st.stamina + 0.24 * dt, 0, 1);
+    // Repos suspendu : l'endurance remonte et la progression retombe un peu.
+    st.stamina = clamp(st.stamina + 0.3 * dt, 0, 1);
     st.climbTimer = 0;
-  } else if (forward > 0.15 && matched) {
-    st.climbTimer += dt;
-    st.climbProgress += dt / 1.55;
-    st.stamina = clamp(st.stamina - 0.075 * dt, 0, 1);
+    st.climbProgress = Math.max(0, st.climbProgress - 0.35 * dt);
+  } else if (forward > 0.15) {
+    if (!matched) {
+      if (locked) {
+        // La main hésite : aucun progrès, aucun dégât.
+        st.climbTimer = 0;
+        st.stamina = clamp(st.stamina + 0.04 * dt, 0, 1);
+        st.climbProgress = Math.max(0, st.climbProgress - 0.15 * dt);
+      } else if (st.climbGrace > 0) {
+        // Nouvelle rangée : on laisse une fraction de seconde pour déplacer la main.
+        st.climbTimer = 0;
+      } else {
+        // Aucune prise de ce côté : la main glisse, chute amortie par la corde.
+        st.status = 'falling';
+        st.fallHard = false;
+        st.fallDist = 0;
+        st.vy = -0.6;
+        st.vx = 0;
+        st.vz = 0;
+        st.speed = 0;
+        st.climbTimer = 0;
+        st.climbProgress = 0;
+        return;
+      }
+    } else {
+      st.climbAlt = wantsAlt;
+      st.climbTimer += dt;
+      // Prise alternative : ~25 % plus rapide, 60 % plus gourmande en endurance.
+      st.climbProgress += dt * (wantsAlt ? 1 / 1.22 : 1 / 1.55);
+      st.stamina = clamp(st.stamina - (wantsAlt ? 0.108 : 0.066) * dt, 0, 1);
+    }
   } else {
     st.climbTimer = 0;
-    // Bras tendus : l'endurance remonte lentement.
-    st.stamina = clamp(st.stamina + 0.06 * dt, 0, 1);
+    st.stamina = clamp(st.stamina + 0.1 * dt, 0, 1);
+    st.climbProgress = Math.max(0, st.climbProgress - 0.2 * dt);
   }
 
   if (st.stamina <= 0.001) {
-    // Épuisement : on redescend de deux prises.
-    st.stamina = 0.35;
-    st.climbIndex = Math.max(0, st.climbIndex - 2);
+    // Endurance épuisée : les deux mains lâchent, chute jusqu'au pied de la paroi.
+    st.status = 'falling';
+    st.fallHard = true;
+    st.fallDist = 0;
+    st.vy = -0.8;
+    st.vx = 0;
+    st.vz = 0;
+    st.speed = 0;
     st.climbProgress = 0;
     st.climbTimer = 0;
-    events.push({ type: 'slip' });
+    return;
   }
 
   if (st.climbProgress >= 1) {
     st.climbProgress = 0;
     st.climbIndex += 1;
+    st.climbPrevAlt = st.climbAlt;
+    st.climbAlt = false;
+    st.climbGrace = 0.12;
     events.push({ type: 'hold', index: st.climbIndex });
     if (st.climbIndex >= n) {
       st.status = 'finished';
-      st.x = holds[n - 1].x;
-      st.z = holds[n - 1].z;
+      const top = st.climbPrevAlt && alts[n - 1] ? alts[n - 1] : holds[n - 1];
+      st.x = top.x;
+      st.z = top.z;
       st.y = baseY + (zone.climbHeight ?? 46) - 1.35;
+      st.speed = 0;
       events.push({ type: 'finish' });
       return;
     }
   }
 
-  const idx = clamp(st.climbIndex, 0, n - 1);
-  const h = holds[idx];
-  const prevIdx = Math.max(0, idx - 1);
-  const prev = holds[prevIdx];
+  const row = clamp(st.climbIndex, 0, n - 1);
+  const cur = st.climbAlt && alts[row] ? alts[row] : holds[row];
+  const prev: ClimbHold =
+    row === 0
+      ? { x: zone.start.x, y: 0, z: zone.start.z, side: 0 }
+      : st.climbPrevAlt && alts[row - 1]
+        ? alts[row - 1]
+        : holds[row - 1];
   const k = st.climbProgress;
-  const footOf = (hh: ClimbHold, pIdx: number): number => baseY + Math.max(0, hh.y - 1.35) * (pIdx === 0 ? Math.max(1, k) : 1);
-  st.x = prev.x + (h.x - prev.x) * k;
-  st.z = prev.z + (h.z - prev.z) * k;
-  const prevFoot = baseY + Math.max(0, prev.y - 1.35);
-  const foot = footOf(h, idx);
+  const prevFoot = row === 0 ? baseY : baseY + Math.max(0, prev.y - 1.35);
+  const foot = baseY + Math.max(0, cur.y - 1.35);
+  st.x = prev.x + (cur.x - prev.x) * k;
+  st.z = prev.z + (cur.z - prev.z) * k;
   st.y = Math.max(baseY, prevFoot + (foot - prevFoot) * k);
-  st.speed = forward > 0.15 && matched ? 1.2 : 0;
-  st.climbSide = need;
+  st.speed = matched && forward > 0.15 && brake <= 0.25 ? 1.2 : 0;
+  st.climbSide = targetSide;
   st.pitch = steer;
 }
 

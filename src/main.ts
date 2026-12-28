@@ -38,7 +38,8 @@ const ui = new GameUI({
 
 game = new Game(ui);
 
-if (import.meta.env.DEV) {
+const debugHook = new URLSearchParams(window.location.search).get('debug') === '1';
+if (import.meta.env.DEV || debugHook) {
   (window as unknown as { __alpine?: { game: Game } }).__alpine = { game };
 }
 

@@ -83,6 +83,16 @@ export interface HudGps {
   relative: number;
 }
 
+export interface HudWind {
+  /** Angle relatif (rad) entre le cap et la direction vers laquelle souffle le vent. */
+  relative: number;
+  speedKmh: number;
+  /** 0..1 : force de l'ascendance dans le thermique courant. */
+  thermal: number;
+  /** Taux de montée courant (m/s). */
+  climb: number;
+}
+
 export interface HudData {
   speedKmh: number;
   timer: number;
@@ -106,6 +116,7 @@ export interface HudData {
   credits?: number;
   gps?: HudGps | null;
   activity?: HudActivity | null;
+  wind?: HudWind | null;
 }
 
 export interface MapState {
@@ -167,6 +178,7 @@ export class GameUI {
     gps: '',
     gpsAngle: '',
     activity: '',
+    wind: '',
   };
   private soundOn = true;
   private recoverMode = false;
@@ -919,6 +931,28 @@ export class GameUI {
       this.lastHud.gps = '';
       this.lastHud.gpsAngle = '';
       el('hud-gps-chip').classList.add('hidden');
+    }
+
+    const wind = d.wind ?? null;
+    const windChip = el('hud-wind-chip');
+    if (wind) {
+      const inThermal = wind.thermal > 0.15;
+      const climbTxt = `${wind.climb >= 0 ? '+' : '−'}${Math.abs(wind.climb).toFixed(1).replace('.', ',')} m/s`;
+      const label = inThermal ? `THERMIQUE ${wind.climb >= 0 ? '▲' : '▼'} ${climbTxt}` : `VENT ${Math.round(wind.speedKmh)} km/h`;
+      const windKey = `${label}|${inThermal}`;
+      if (windKey !== this.lastHud.wind) {
+        this.lastHud.wind = windKey;
+        windChip.classList.remove('hidden');
+        windChip.classList.toggle('thermal', inThermal);
+        el('hud-wind-label').textContent = label;
+      }
+      const deg = Math.round((wind.relative * 180) / Math.PI);
+      const arrow = el('hud-wind-arrow');
+      const tf = `rotate(${deg}deg)`;
+      if (arrow.style.transform !== tf) arrow.style.transform = tf;
+    } else if (this.lastHud.wind !== '') {
+      this.lastHud.wind = '';
+      windChip.classList.add('hidden');
     }
 
     const act = d.activity ?? null;

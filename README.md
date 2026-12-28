@@ -1,9 +1,17 @@
 # ALPINE — Dent de Valmont
 
 Jeu 3D open world dans le navigateur, gratuit et sans installation (PC et mobile).
-Ce dépôt contient le **Lot 4** d'Alpine v2 : ski, snowboard et luge du Lot 2, les 6 disciplines spéciales et les 7 zones du Lot 3, remises à niveau pour le Lot 4 (décor et jeu complets, snowpark jouable, thermiques crédibles, lancement direct depuis la carte, records locaux honnêtes, tactile complet, presets graphiques à chaud).
+Ce dépôt contient le **Lot 5** d'Alpine v2 : ski, snowboard et luge du Lot 2, les 6 disciplines spéciales et les 7 zones du Lot 3, le Lot 4 (lancement direct depuis la carte, records locaux honnêtes, tactile complet, presets graphiques à chaud) et les finitions du Lot 5 (parapente à thermiques porteurs et vent lisible, escalade à prises au choix et chutes réelles, coût graphique réduit et résolution adaptative).
 
 **Jouer :** https://aless-m28.github.io/ski/
+
+## Le Lot 5 en bref
+
+- **Parapente moins simplifié** : le vent de zone (2,3 m/s d'ouest, renforcé par rafales et l'altitude) dérive réellement la trajectoire et s'affiche dans un chip HUD dédié (`VENT xx km/h`, flèche relative au cap, ou `THERMIQUE ▲/▼ +x,x m/s`) ; les deux thermiques portent au cœur (jusqu'à +5,5 m/s, zone porteuse élargie) et se lisent dans le monde par des traînées de vent animées ; la voile répond avec inertie (virage à plat, spirale frein + inclinaison, barre +2 m/s, frein −3,6 m/s, arrondi à l'atterrissage).
+- **Escalade jouable, plus une scène animée** : chaque rangée propose deux prises visibles (sûre ou rapide, plus dorée), ciblées par des anneaux bleu/or ; le joueur choisit le côté au joystick et grimpe avec avant. La prise rapide monte ~25 % plus vite mais consomme ~60 % plus d'endurance. Une main à vide fait glisser et tomber de 4,2 m, amorti par la corde (deux prises perdues) ; endurance à zéro = chute jusqu'au sol et échec « Chute de la paroi ».
+- **Graphismes et performance** : MSAA HalfFloat supprimé, bloom et ombres allégés (PCF, 1024/1536), maillage et forêts resserrés, échelle de rendu interne par preset (0,80 / 0,90 / 1,00) et résolution adaptative en jeu (baisse jusqu'à 0,55 si moins de 48 i/s, remonte si plus de 57 i/s). Presets bas, moyen et élevé distincts et nets.
+- **HUD de zone et finitions** : chip vent/thermique, chrono et invites longs vérifiés à 320 px sans texte tronqué ; le toast ne recouvre plus la carte d'activité ni l'invite ; badge hors-piste masqué sur 320 px.
+- **Vérification sur le site déployé** : 8 activités (ski, snowboard, luge, parapente, motoneige, VTT, patinage, alpinisme) menées jusqu'à l'écran de fin en réussite et en échec, boutons tactiles testés au pointeur en 390×844, presets low/medium/high capturés au même point de vue, 0 erreur console. Détails et chiffres dans le rapport du lot.
 
 ## Le Lot 4 en bref
 
@@ -120,7 +128,7 @@ Une activité dure 1 à 3 min, une descente 1 à 2 min. Il n’y a pas de conten
 | Carte interactive (calque Zones) | M | — | Bouton carte |
 | Pause | Échap / P | Start | Bouton pause |
 
-Au menu, `Entrée` lance la descente. Dans l’écran de fin de piste ou de défi, `Entrée` relance. En escalade : incline à gauche ou à droite selon la prise demandée, pousse vers l’avant pour grimper, freine pour récupérer de l’endurance (si l’endurance tombe à zéro, deux prises sont perdues).
+Au menu, `Entrée` lance la descente. Dans l’écran de fin de piste ou de défi, `Entrée` relance. En escalade : incline à gauche, au centre ou à droite pour choisir la prise de la rangée (l'invite indique le côté sûr et le côté rapide), pousse vers l’avant pour grimper, freine pour récupérer de l’endurance. Une prise à vide fait tomber le long de la corde (deux prises perdues) ; si l’endurance tombe à zéro, la chute va jusqu’au sol et le défi échoue.
 
 ## Qualité graphique
 
@@ -130,7 +138,7 @@ Le jeu détecte les appareils mobiles / tactiles et choisit un preset adapté. P
 - `?quality=medium` : qualité intermédiaire.
 - `?quality=low` : qualité allégée pour les téléphones modestes (résolution réduite, relief et végétation simplifiés, sans MSAA ni post-traitement lourd).
 
-Le paramètre d’URL est prioritaire sur le réglage enregistré et reste actif pendant la session. Changer de preset dans les réglages s'applique immédiatement : résolution, ombres (taille de carte et distance), relief (maillage reconstruit), post-traitement (bloom, vignette, grain), météo et densité de végétation.
+Le paramètre d’URL est prioritaire sur le réglage enregistré et reste actif pendant la session. Changer de preset dans les réglages s'applique immédiatement : résolution interne (échelle 0,80 / 0,90 / 1,00, plafonds dpr 1 / 1,25 / 1,5), ombres (PCF, 1024 ou 1536, distance 74/86), relief (maillage reconstruit), post-traitement (bloom 0 / 0,11 / 0,20, vignette, grain), météo et densité de végétation (520 / 820 arbres). Aucun MSAA HalfFloat : en jeu, la résolution s'adapte automatiquement pour viser 60 i/s. Pour tester le site déployé, `?debug=1` expose `window.__alpine.game` (sans effet pour un joueur).
 
 ## Stack
 
@@ -147,7 +155,7 @@ src/
   style.css               Interface du Lot 1
   lot2.css                Styles du Lot 2 (carte, panneaux, HUD enrichi, mobile paysage)
   map.css                 Styles de la carte réécrite (cadre plein, zoom, calque Zones)
-  lot3.css                Styles des Lots 3 et 4 (défis, fin de défi, profil, carte, tactile, responsive)
+  lot3.css                Styles des Lots 3, 4 et 5 (défis, fin de défi, profil, carte, tactile, chip vent, responsive 320 px)
   game/
     terrain.ts            Relief et piste signature Combe du Chamois (fonctions pures)
     domain.ts             Domaine complet : 260 pistes, 13 remontées, 3 stations, 4 sommets
@@ -190,9 +198,9 @@ Simulation à pas fixe (1/120 s), indépendante du rendu.
 
 - **Ski, snowboard, luge** : gravité projetée sur le plan tangent, carving, traînée, freinage, poudreuse hors-piste, saut, 360°, chutes, relevé, repli. Le ski alpin du Lot 1 est conservé ; météo et disciplines appliquent des multiplicateurs. Dans le snowpark, le sol passe par un profil dédié (`snowparkHeightAt`) : halfpipe à fond plat, murs symétriques, kickers à rampe absolue et décollage automatique sur la lèvre, atterrissage sur figure avec tolérance de rotation.
 - **Wingsuit** : vitesse et pente de vol (plongée / finesse / frein), virage à taux limité, alignement progressif de la vitesse, fenêtre d’atterrissage avec contrôle de la vitesse verticale (arrondi) et de la vitesse horizontale.
-- **Parapente** : voile lente, frein qui ralentit et augmente le taux de chute, virage appuyé + frein = spirale (désactivée près du sol), thermiques ascendants (spirale de particules, volutes, oiseaux), arrondi à l’atterrissage.
+- **Parapente** : vitesse propre 12,4 m/s (barre +2, frein −3,6), virage à plat avec inertie, virage appuyé + frein = spirale (désactivée près du sol), taux de chute 1,55 m/s au repos, 3,05 m/s au frein ; thermiques qui portent au cœur (4,4 et 4,0 m/s, gain jusqu'à ×1,38, plafond vertical 5,6 m/s) ; vent de zone (2,3 ; 1,7 m/s) renforcé par l'altitude (+45 %) et des rafales (±12 %) ; anneaux captés dans un cylindre de 22 m × 7,5 m ; atterrissage dur si impact > 5,2 m/s ou vitesse sol > 13,4 m/s.
 - **Motoneige, VTT, patinage** : accélération, freinage, adhérence latérale par discipline, pente du terrain, rayon de braquage dépendant de la vitesse ; le lac gelé est un disque avec glissade le long du bord ; le patinage ajoute des poussées périodiques et un arrêt hockey.
-- **Alpinisme** : progression sur 16 prises avec alternance de côté, endurance qui baisse en grimpant et remonte au repos ; épuisement = deux prises perdues ; arrivée au sommet de la voie.
+- **Alpinisme** : 16 rangées avec deux prises au choix (sûre : 1,55 s, endurance −0,066/s ; rapide : 1,22 s, −0,108/s), un court délai de 0,12 s après chaque prise pour changer de main, repos au frein (+0,30/s), mauvaise prise = chute de 4,2 m amortie par la corde (−2 prises, endurance −0,18, plancher 0,28), endurance à zéro = chute jusqu'au sol et échec « Chute de la paroi ».
 
 Les réglages sont regroupés dans `src/game/physics.ts`, `src/game/disciplines.ts`, `src/game/sports.ts`, `src/game/activities.ts` et `src/game/weather.ts`.
 
@@ -204,7 +212,7 @@ Prérequis : Node.js 20+ (Node 22 utilisé en CI).
 npm ci
 npm run dev        # serveur local Vite
 npm run typecheck  # vérification TypeScript stricte
-npm test           # 78 tests Vitest
+npm test           # 80 tests Vitest
 npm run build      # typecheck + build de production dans dist/
 npm run preview    # prévisualiser le build
 ```
@@ -213,25 +221,25 @@ Le build utilise `base: './'` : le site fonctionne aussi bien à la racine qu’
 
 ## Tests automatisés
 
-`npm test` exécute **78 tests** couvrant :
+`npm test` exécute **80 tests** couvrant :
 
 - **Lot 1** : terrain, physique (départ, accélération, carving, freinage, poudreuse, saut, 360°, chutes, relevé, arrivée, repli, descente complète sur la Combe du Chamois), entrées, HUD, mini-carte, implantation et collisions ;
 - **domaine** : 260 pistes et répartition des difficultés, 13 remontées, 3 stations et 4 sommets, départs et arrivées valides, hubs et connexions ;
 - **météo** : 5 météos, effets de glisse, cycle jour/nuit, heure de jeu, tempête ;
 - **progression** : XP et niveaux, crédits, déblocages, défis, collection, records par piste, activités, médailles, séries, zones, jalons de collection, mixage audio, sauvegarde/chargement (dont migration douce d’anciennes sauvegardes) et réinitialisation ;
 - **disciplines** : 9 disciplines, équipements, conservation du ski alpin et stabilité ski / snowboard / luge ;
-- **sports** : pilotes automatiques qui mènent à la réussite le wingsuit (anneaux + atterrissage), le parapente (anneaux + thermique + pose), la motoneige (2 tours et slalom), le VTT (checkpoints et rails), le patinage (anneau et slalom) et l’alpinisme (16 prises + sommet) ; cohérence des 21 activités, seuils de médailles, séries et records locaux sans rivaux ; tests dédiés au snowpark (sol plat, murs symétriques, décollage kicker, 360° snowboard sans chute).
+- **sports** : pilotes automatiques qui mènent à la réussite le wingsuit (anneaux + atterrissage), le parapente (anneaux + thermique + pose), la motoneige (2 tours et slalom), le VTT (checkpoints et rails), le patinage (anneau et slalom) et l’alpinisme (16 prises + sommet) ; tests Lot 5 : un thermique porte (vy > 1,5 m/s, altitude en hausse), le vent dérive le vol, la prise rapide finit plus vite mais coûte plus d'endurance, une mauvaise prise fait une chute de corde (événement `slip`, −2 prises) et l'endurance épuisée provoque la chute au sol (événement `crash`) ; cohérence des 21 activités, seuils de médailles, séries et records locaux sans rivaux ; tests dédiés au snowpark (sol plat, murs symétriques, décollage kicker, 360° snowboard sans chute).
 
 La CI (`.github/workflows/deploy.yml`) lance `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, puis déploie `dist/` sur GitHub Pages à chaque push sur `main`.
 
-## Limites du Lot 4 et suites
+## Limites du Lot 5 et suites
 
 Ce qui reste perfectible ou volontairement simplifié :
 
 - **Classement** : uniquement des records locaux (un seul joueur, « Vous »). Pas de classement en ligne ni de sauvegarde serveur.
-- **Vol** : wingsuit et parapente restent simplifiés (pas de collision avec les arbres ou les falaises en vol, pas de cordes ni de pilotage de voile détaillé) ; les thermiques sont visuels et ascendants mais ne modélisent pas de vraie météo locale.
-- **Escalade** : progression scénarisée sur les 16 prises (pas de grimpe libre ni de corde physique).
+- **Vol** : wingsuit et parapente restent simplifiés (pas de collision avec les arbres, les falaises ou les câbles en vol, pas de gestion de voile détaillée cellule par cellule) ; les thermiques et le vent sont des champs locaux déterministes (pas de météo dynamique à grande échelle).
+- **Escalade** : deux prises par rangée sur une paroi équipée (pas de grimpe libre sur toute la falaise, pas de corde physique ni de relais à assurer) ; la chute est amortie par la corde ou va au sol.
 - **Snowpark** : les rails et modules VTT restent des checkpoints ; le snowpark se joue en snowboard (le ski alpin y bénéficie aussi du relief et du décollage). Les 360° se font sur les gros kickers ou avec un saut manuel lancé.
 - **Décor** : les zones sport sont procédurales et stylisées (pas de modèles sculptés) ; les captures `docs/` datent encore du Lot 3.
-- **Performance** : le preset élevé vise 60 i/s sur un PC correct avec GPU ; les mesures faites dans le navigateur cloud (rendu logiciel) ne sont pas représentatives d'un PC de joueur.
+- **Performance** : les presets moyen et élevé visent 60 i/s sur un PC correct avec GPU, aidés par la résolution adaptative. Les mesures faites dans le navigateur cloud (rendu logiciel, environ 0,5–0,8 i/s en 1792×850) ne sont pas représentatives d'un PC de joueur : aucun chiffre 60 i/s sur GPU réel n'a pu être vérifié dans ce chat. Le coût scène reste élevé en appels de dessin (~1 500 par image, zones sport comprises).
 - **Carte** : au dézoom, 52 pistes majeures sont tracées ; les 260 apparaissent en zoom rapproché. Les libellés en collision sont masqués plutôt qu'empilés.

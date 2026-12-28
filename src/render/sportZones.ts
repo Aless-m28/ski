@@ -107,6 +107,28 @@ interface BirdRig {
   flap: number;
 }
 
+interface WindRibbon {
+  line: THREE.LineSegments;
+  pos: Float32Array;
+  seeds: Array<{ ox: number; oz: number; oy: number; phase: number; len: number; speed: number }>;
+  cx: number;
+  cz: number;
+  baseY: number;
+  dirX: number;
+  dirZ: number;
+  travel: number;
+}
+
+interface ClimbTarget {
+  primary: THREE.Mesh;
+  alt: THREE.Mesh;
+  primaryMat: THREE.MeshBasicMaterial;
+  altMat: THREE.MeshBasicMaterial;
+  local: Array<{ p: [number, number, number]; a: [number, number, number] | null }>;
+  passed: number;
+  zoneActive: boolean;
+}
+
 const FONT = '"Barlow Condensed", "Arial Narrow", sans-serif';
 
 function makeStd(color: THREE.ColorRepresentation, emissiveIntensity = 0.35, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
@@ -392,6 +414,8 @@ export function createSportZones(lowPower = false): SportZonesRender {
   const streams: ThermalStream[] = [];
   const clouds: ThermalCloud[] = [];
   const birds: BirdRig[] = [];
+  const windRibbons: WindRibbon[] = [];
+  let climbTarget: ClimbTarget | null = null;
 
   const shared: Shared = {
     rock: new THREE.MeshStandardMaterial({ color: '#59606d', roughness: 0.95, metalness: 0.02 }),
@@ -954,6 +978,49 @@ export function createSportZones(lowPower = false): SportZonesRender {
       signPost(rig, 'THERMIQUE', '#0369a1', '#e0f2fe', th.x + 4.2, th.z + 3.4, th.x + 20, th.z + 10, 2.2, base);
     };
     for (const th of zone.thermals ?? []) addThermal(th);
+
+    // ── Vent lisible : traînées lumineuses qui filent dans le sens du flux ──
+    if (zone.wind) {
+      const wLen = Math.hypot(zone.wind.x, zone.wind.z) || 1;
+      const dirX = zone.wind.x / wLen;
+      const dirZ = zone.wind.z / wLen;
+      const n = low ? 30 : 64;
+      const pos = new Float32Array(n * 6);
+      const seeds: WindRibbon['seeds'] = [];
+      let wseed = 97531;
+      const wrnd = (): number => {
+        wseed = (wseed * 1664525 + 1013904223) >>> 0;
+        return wseed / 4294967296;
+      };
+      for (let i = 0; i < n; i++) {
+        seeds.push({
+          ox: -190 + wrnd() * 380,
+          oz: -270 + wrnd() * 440,
+          oy: 8 + wrnd() * 180,
+          phase: wrnd(),
+          len: 3.2 + wrnd() * 4.8,
+          speed: 0.05 + wrnd() * 0.035,
+        });
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const mat = new THREE.LineBasicMaterial({ color: '#e6f7ff', transparent: true, opacity: 0.42, depthWrite: false, fog: false });
+      const line = new THREE.LineSegments(geo, mat);
+      line.frustumCulled = false;
+      line.renderOrder = 6;
+      rig.group.add(line);
+      windRibbons.push({
+        line,
+        pos,
+        seeds,
+        cx: zone.center.x,
+        cz: zone.center.z,
+        baseY: (zone.landing?.y ?? heightAt(zone.center.x, zone.center.z)) + 4,
+        dirX,
+        dirZ,
+        travel: 115,
+      });
+    }
   }
 
   // ── 3. Motoneige : circuit des Bergers ─────────────────────────────────────
@@ -1350,6 +1417,52 @@ export function createSportZones(lowPower = false): SportZonesRender {
       bolt.rotation.x = Math.PI / 2;
       routeLocal.push(new THREE.Vector3(lx, localY, localZ + 0.7));
     }
+    // Prises alternatives (or) : un deuxième choix à chaque étage, plus rapide mais coûteux.
+    const altMat = ownMat(rig, '#facc15', 0.34, { roughness: 0.38, metalness: 0.06 });
+    const altHolds: ClimbHold[] = zone.altHolds ?? [];
+    const localOf = (h: ClimbHold): [number, number, number] => {
+      const dy = h.y;
+      const dz = h.z - sz;
+      return [h.x - sx, dy * cosT + dz * sinT, -dy * sinT + dz * cosT];
+    };
+    for (let i = 0; i < altHolds.length; i++) {
+      const h = altHolds[i];
+      const [lx, localY, localZ] = localOf(h);
+      const mesh = new THREE.Mesh(holdGeo, altMat);
+      mesh.position.set(lx, localY, localZ);
+      mesh.scale.set(0.94, 0.72, 0.5);
+      mesh.rotation.set(i * 0.7, i * 1.1, i * 0.4);
+      wall.add(mesh);
+      const pad = addMesh(wall, new THREE.CircleGeometry(0.46, 12), shared.cream, lx, localY, localZ - 0.22);
+      pad.scale.set(1.04, 0.8, 1);
+      const bolt = addMesh(wall, new THREE.CylinderGeometry(0.08, 0.08, 0.13, 8), boltMat, lx, localY, localZ + 0.28);
+      bolt.rotation.x = Math.PI / 2;
+    }
+
+    // Anneaux de sélection : bleu = prise sûre, or = prise rapide (déplacés à chaque étage).
+    const targetGeo = new THREE.TorusGeometry(0.86, 0.08, 6, 22);
+    const targetPrimaryMat = new THREE.MeshBasicMaterial({ color: '#7dd3fc', transparent: true, opacity: 0.95, depthWrite: false });
+    const targetAltMat = new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.95, depthWrite: false });
+    const targetPrimary = addMesh(wall, targetGeo, targetPrimaryMat, 0, 0, 0);
+    const targetAlt = addMesh(wall, targetGeo, targetAltMat, 0, 0, 0);
+    targetPrimary.visible = false;
+    targetAlt.visible = false;
+    targetPrimary.renderOrder = 4;
+    targetAlt.renderOrder = 4;
+    climbTarget = {
+      primary: targetPrimary,
+      alt: targetAlt,
+      primaryMat: targetPrimaryMat,
+      altMat: targetAltMat,
+      local: holds.map((h, i) => {
+        const p = localOf(h);
+        const a = altHolds[i] ? localOf(altHolds[i]) : null;
+        return { p: [p[0], p[1], p[2] + 0.52], a: a ? [a[0], a[1], a[2] + 0.52] : null };
+      }),
+      passed: 0,
+      zoneActive: false,
+    };
+
     // Prises décoratives (plus petites) de part et d'autre de la voie.
     for (let i = 0; i < 22; i++) {
       const side = i % 2 === 0 ? -1 : 1;
@@ -1559,6 +1672,20 @@ export function createSportZones(lowPower = false): SportZonesRender {
 
   // ── API ────────────────────────────────────────────────────────────────────
 
+  function updateClimbTarget(): void {
+    if (!climbTarget) return;
+    const n = climbTarget.local.length;
+    const passed = Math.max(0, Math.floor(climbTarget.passed));
+    const visible = climbTarget.zoneActive && passed < n;
+    climbTarget.primary.visible = visible;
+    climbTarget.alt.visible = false;
+    if (!visible) return;
+    const loc = climbTarget.local[Math.min(passed, n - 1)];
+    climbTarget.primary.position.set(loc.p[0], loc.p[1], loc.p[2]);
+    climbTarget.alt.visible = !!loc.a;
+    if (loc.a) climbTarget.alt.position.set(loc.a[0], loc.a[1], loc.a[2]);
+  }
+
   function setActive(zoneId: string | null): void {
     activeMats.length = 0;
     for (const [id, rig] of rigs) {
@@ -1570,6 +1697,10 @@ export function createSportZones(lowPower = false): SportZonesRender {
       }
       if (active && rig.accent instanceof THREE.MeshStandardMaterial) activeMats.push(rig.accent);
       rig.group.userData.active = active && id !== 'combe';
+    }
+    if (climbTarget) {
+      climbTarget.zoneActive = zoneId === 'voie-cristaux';
+      updateClimbTarget();
     }
   }
 
@@ -1596,6 +1727,13 @@ export function createSportZones(lowPower = false): SportZonesRender {
 
   function setGateProgress(zoneId: string | null, passed: number): void {
     if (!zoneId) return;
+    if (zoneId === 'voie-cristaux') {
+      if (climbTarget) {
+        climbTarget.passed = Math.max(0, Math.floor(passed));
+        updateClimbTarget();
+      }
+      return;
+    }
     const target = resolveGateSet(zoneId);
     if (!target) return;
     const count = Math.max(0, Math.floor(passed));
@@ -1652,6 +1790,34 @@ export function createSportZones(lowPower = false): SportZonesRender {
       const mat = c.sprite.material as THREE.SpriteMaterial;
       mat.opacity = Math.sin(Math.min(1, Math.max(0, cyc)) * Math.PI) * 0.2;
       mat.rotation += 0.0015;
+    }
+    // Traînées de vent : glissent dans le sens du flux, avec un léger balancement.
+    for (const w of windRibbons) {
+      const { pos, seeds, cx, cz, baseY, dirX, dirZ, travel } = w;
+      for (let i = 0; i < seeds.length; i++) {
+        const s = seeds[i];
+        const cyc = (time * s.speed + s.phase) % 1;
+        const along = (cyc - 0.5) * travel;
+        const sway = Math.sin(time * 0.55 + s.phase * 9) * 5;
+        const x = cx + s.ox + dirX * along - dirZ * sway;
+        const z = cz + s.oz + dirZ * along + dirX * sway;
+        const y = baseY + s.oy + Math.sin(time * 0.5 + s.phase * 11) * 2.4;
+        const fade = Math.sin(cyc * Math.PI);
+        const l = s.len * (0.25 + 0.75 * fade);
+        pos[i * 6] = x;
+        pos[i * 6 + 1] = y;
+        pos[i * 6 + 2] = z;
+        pos[i * 6 + 3] = x + dirX * l;
+        pos[i * 6 + 4] = y + 0.35 * l;
+        pos[i * 6 + 5] = z + dirZ * l;
+      }
+      (w.line.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+    // Anneaux de sélection des prises : pulsation douce.
+    if (climbTarget && climbTarget.primary.visible) {
+      const sc = 1 + Math.sin(time * 4.2) * 0.14;
+      climbTarget.primary.scale.setScalar(sc);
+      climbTarget.alt.scale.setScalar(1 + Math.sin(time * 4.2 + 1.4) * 0.14);
     }
     // Oiseaux planeurs.
     for (const b of birds) {

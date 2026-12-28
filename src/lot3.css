@@ -1126,3 +1126,57 @@ body.joystick-right .touch-buttons { align-items: end; }
     display: none;
   }
 }
+
+/* ── Lot 5 : vent lisible et thermique dans le HUD ─────────────────────────── */
+.wind-chip {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #d8f3ff;
+  white-space: nowrap;
+}
+.wind-chip.thermal {
+  border-color: rgba(250, 204, 21, 0.7);
+  background: rgba(92, 62, 8, 0.58);
+  color: #fff7cc;
+}
+.wind-chip.hidden {
+  display: none;
+}
+.wind-arrow {
+  display: inline-block;
+  color: #7dd3fc;
+  transition: transform 0.18s linear;
+}
+.wind-chip.thermal .wind-arrow {
+  color: #fde047;
+}
+@media (max-width: 370px) and (orientation: portrait) {
+  .wind-chip {
+    max-width: calc(100vw - 32px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* 320 px : aucun texte tronqué sur le HUD de zone. */
+  .trail-card .offpiste-chip {
+    display: none;
+  }
+  .hud-activity {
+    width: calc(100% - 26px);
+  }
+  .hud-activity-top {
+    gap: 6px;
+  }
+  .hud-activity-top b {
+    font-size: 13.5px;
+  }
+  #hud-activity-time {
+    font-size: 10px;
+  }
+  .prompt {
+    max-width: calc(100% - 26px);
+  }
+  /* Le toast (sous le radar) ne recouvre ni la carte d'activité ni l'invite. */
+  body:has(.toast.show) .hud-activity,
+  body:has(.toast.show) .prompt {
+    visibility: hidden;
+  }
+}

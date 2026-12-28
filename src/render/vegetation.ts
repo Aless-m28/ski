@@ -289,7 +289,7 @@ export function createVegetation(layout: ResortLayout, lowPower: boolean, extraA
     },
   ];
   const treeMatrices: THREE.Matrix4[][] = [[], [], []];
-  const treeTarget = lowPower ? 520 : 900;
+  const treeTarget = lowPower ? 520 : 820;
   let placedTrees = 0;
   let tries = 0;
   const dummy = new THREE.Object3D();

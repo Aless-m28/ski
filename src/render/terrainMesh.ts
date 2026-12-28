@@ -38,8 +38,8 @@ export function createPlayableTerrain(bumpTexture: THREE.DataTexture, lowPower: 
   const width = WORLD.maxX - WORLD.minX;
   const depth = WORLD.maxZ - WORLD.minZ;
   const centerZ = (WORLD.maxZ + WORLD.minZ) / 2;
-  const segX = lowPower ? 148 : 228;
-  const segZ = lowPower ? 208 : 324;
+  const segX = lowPower ? 148 : 208;
+  const segZ = lowPower ? 208 : 296;
 
   const geometry = new THREE.PlaneGeometry(width, depth, segX, segZ);
   geometry.rotateX(-Math.PI / 2);
