@@ -64,8 +64,8 @@ function playPhysics(def: ActivityDef): PlayResult {
     const run = runner.run!;
     let inp: PlayerInput;
     if (def.kind === 'tricks') {
-      // Figures : rotation continue sur la glace.
-      inp = { ...NEUTRAL_INPUT, steer: 1, forward: true };
+      // Figures : toupie sur place sur la glace (sans avance), rotation continue ailleurs.
+      inp = { ...NEUTRAL_INPUT, steer: 1, forward: def.discipline !== 'skating' };
     } else {
       let tx: number;
       let tz: number;

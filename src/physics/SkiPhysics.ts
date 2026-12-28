@@ -493,7 +493,8 @@ export class SkiPhysics {
 
       // 8. Arret net sur le plat : le skieur ne glisse jamais sans pente.
       const stopAngle = Math.atan(props.friction * frictionMul * 0.95);
-      if (s.slopeAngle < stopAngle && Math.hypot(vf, vl) < 1.4) {
+      // En poussant avec les batons (avance) on peut repartir de l'arret sur le plat.
+      if (!input.push && s.slopeAngle < stopAngle && Math.hypot(vf, vl) < 1.4) {
         vf = 0;
         vl = 0;
       }
