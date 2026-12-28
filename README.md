@@ -6,9 +6,11 @@ procédurale et déterministe : aucun serveur, aucun compte, aucune donnée envo
 
 - **Site en ligne** : https://aless-m28.github.io/ski/
 - **Dépôt** : https://github.com/Aless-m28/ski
-- **Version actuelle** : Lot 2 — multi-sports et équipements interchangeables (ski alpin, snowboard,
-  wingsuit, parapente, luge, snowmobile), par-dessus le lot 1 (phases 1 à 3 : architecture, moteur
-  3D et terrain, première montagne jouable + physique du ski).
+- **Version actuelle** : Lot 4 — réseau de 268 pistes nommées et balisées, 3 stations / villages
+  avec PNJ vivants, dameuses, refuges de bord de piste, carte à calques et HUD de piste ;
+  par-dessus le lot 3 (refonte graphique, ski animé, caméra V, remontées, téléportation), le
+  lot 2 (multi-sports et équipements : ski alpin, snowboard, wingsuit, parapente, luge,
+  snowmobile) et le lot 1 (architecture, moteur 3D, terrain, physique du ski).
 
 ---
 
@@ -246,6 +248,66 @@ déplacement (`DisciplineManager`, `Game`) n'est pas à réécrire.
 
 ---
 
+## 1 quater. Lot 4 — réseau de 250+ pistes, balisage, stations et villages
+
+### Bugs corrigés (vus sur le site déployé)
+- **Bandes noires pendant une remontée** : le câble épais (cylindres de rayon 9 cm) passait
+  dans la caméra 3e personne, décalée du même côté que lui. Câbles affinés (rayon 3,5 cm, gris
+  plus clair, 20 segments) et caméra 3e décalée de 3,2 m sur le côté pendant le trajet
+  (`CameraRig.lateral`, remis à 0 dès la descente ou l'arrivée).
+- **Arbres jaune moutarde** : mélèze en jaune paille pâle désaturé, neige plus fréquente,
+  teinte d'instance neutre ; ~20 % de mélèzes au-dessus de 2 000 m, 10 % entre 1 500 et
+  2 000 m, aucun en dessous : la majorité reste vert sapin / bleuté / sombre.
+
+### Réseau de pistes (`src/world/Trails.ts`, 268 pistes)
+- Départs des gares amont des remontées puis bifurcations en cascade ; arrivées vers les gares
+  aval, le fond de vallée ou une autre piste (connexions). Chaque piste : nom unique (« 12 —
+  Combe bleue du Belvédère »), numéro, couleur normalisée (vert, bleu, rouge, noir, jaune
+  freeride), longueur, dénivelé, pentes moyenne et max, type (damée, bosses, poudreuse,
+  itinéraire non damé), niveau conseillé, largeur.
+- Vérifié par les tests : pas de lac, pas de falaise (> ~35,8°), dans le domaine, difficulté
+  cohérente avec les pentes mesurées, 24 itinéraires jaunes, connexions et retours aux gares.
+- Pistes damées / bosses : bande lissée + cordure dans le shader du terrain (grille spatiale
+  pour 250+ traces) ; arbres et rochers dégagés des traces (`WorldProps.setTrails`).
+
+### Balisage et vie des pistes (`src/render/TrailViews.ts`)
+- **Panneaux de départ** (268 : nom, numéro, couleur, type, longueur, flèches) et **panneaux de
+  bifurcation** vers la piste rejointe, textes dans un atlas unique (un seul appel de rendu).
+- **Piquets** orange tous les 44 m, **jalons** jaunes tous les ~100 m sur les itinéraires,
+  **filets** orange dans les passages raides (> ~27°), **drapeaux** aux départs d'activités.
+- **Deux dameuses** (gyrophare + lumière orange) sur deux pistes damées, avec deux bandes de
+  traces fraîches derrière elles ; **9 refuges de bord de piste** (point de reprise `E`).
+
+### Stations et villages (`src/world/Resorts.ts`, `src/render/ResortViews.ts`)
+- Trois sites : **Valmont 1650** (station, 2 hôtels, 4 chalets…), **Belvédère** (village,
+  hôtel, auberge, 7 chalets, chapelle) et **Les Crêtes** (station du télésiège des Crêtes).
+- Bâtiments en code (`src/render/Kit.ts`) : toits enneigés, pignons, balcons, volets, fenêtres
+  allumées, cheminées et fumée, enseignes, terrasses (tables, parasols, guirlande) ; halle de
+  gare, office de tourisme, hôtels, chalets, restaurant, location, école de ski, caisses,
+  parking, sapin de Noël, chapelle. 2 maillages fusionnés + enseignes par bâtiment ; volumes
+  ajoutés aux collisions, arrivée de station dégagée.
+
+### PNJ vivants (`src/render/NpcViews.ts`)
+- 16 skieurs qui descendent de vraies pistes (inclinaison, dérive latérale, autre piste en bas),
+  5 clients par terrasse + groupes près du sapin, employés en gilet qui patrouillent aux gares.
+
+### Interface
+- **Carte M** : calques Pistes / Remontées / Stations, pistes par couleur (pointillés pour les
+  itinéraires), remontées cyan, icônes maison ; survol = surlignage + infobulle, clic = sélection
+  + « Se téléporter » ; filtres couleur / type ; liste par massif.
+- **Menu (Tab) onglet Pistes** : 268 pistes par massif, filtres couleur et type, fiche
+  (longueur, dénivelé, pentes, niveau, départ → arrivée), boutons « Carte » et « Aller ».
+- **HUD** : pastille + nom de la piste, massif, difficulté, type, dénivelé restant ;
+  « Hors-piste » hors des traces ; « Remontée » pendant un trajet.
+### Limites connues du lot 4
+- Neige damée = rendu de shader (cordure, teinte) : relief non sculpté, pas de traces creusées.
+- PNJ = figurines low-poly animées par transformation (pas de squelette) ; aucun ne monte dans
+  les remontées.
+- Réseau concentré autour de la Dent de Valmont (autour des 7 remontées) ; pas de front de
+  neige dédié ; les lignes des circuits luge / snowmobile du lot 2 peuvent traverser une place.
+
+---
+
 ## 2. Commandes de développement
 
 ```bash
@@ -321,6 +383,21 @@ Aucune variable d'environnement ni clé n'est nécessaire.
 
 ## 5. Fait / reste à faire
 
+### Fait (lot 4 — pistes, balisage, stations, villages, carte)
+- [x] Bandes noires des remontées corrigées (câbles fins, caméra 3e décalée), arbres aux teintes
+      naturelles, en-tête README à jour.
+- [x] 268 pistes nommées / numérotées (5 couleurs, 4 types), longueur, dénivelé, pentes, niveau ;
+      pas de lac ni de falaise ; départs des remontées, bifurcations, retours aux gares.
+- [x] Balisage : 268 panneaux de départ + panneaux de bifurcation, piquets, jalons ~100 m,
+      filets dans les passages raides, drapeaux d'activités, 2 dameuses + traces fraîches,
+      9 refuges de bord de piste.
+- [x] 3 stations / villages (52 bâtiments avec collision) : gare, office de tourisme, hôtels,
+      chalets, restaurant, location, école de ski, caisses, parking, sapin, terrasses.
+- [x] 36 PNJ vivants (skieurs sur pistes, terrasses / place, employés aux gares).
+- [x] Carte M : calques, surlignage et téléportation sur une piste, filtres ; menu onglet
+      Pistes ; HUD de piste ; 330 destinations (268 pistes, 3 stations).
+- [x] 139 tests unitaires verts (lot 4 : 7 pistes, 4 stations / refuges), typecheck, build OK.
+
 ### Fait (lot 3 — graphismes, ski animé, caméra V, remontées, téléportation)
 - [x] Arbres 3D multi-essences avec neige, rochers sculptés, `InstancedMesh` + LOD.
 - [x] Textures PBR procédurales, splatting pente/altitude/exposition, sparkle, ciel dynamique
@@ -358,8 +435,10 @@ Aucune variable d'environnement ni clé n'est nécessaire.
       de reprise), qualités graphiques.
 
 ### Reste à faire (phases suivantes)
-- **Phase 4 — Pistes** : balisage, parcours, damage, niveaux de difficulté, itinéraires hors-piste.
-- **Phase 5 — Stations** : villages, forfaits, économie locale. (Remontées livrées au lot 3.)
+- **Phase 4 — Pistes** : livrée au lot 4 (268 pistes, balisage, dameuses, itinéraires).
+  Reste : damage dynamique de la neige, réseau propre à chaque massif, niveaux à débloquer.
+- **Phase 5 — Stations** : première version au lot 4 (3 stations / villages, bâtiments, PNJ).
+  Reste : forfaits, économie locale, intérieurs, animation de foule avancée.
 - **Phase 6 — Personnage et équipement** : apparence, vêtements, skis/snowboards, matériel évolutif.
   (Première version livrée au lot 2 : 18 objets à statistiques réelles.)
 - **Phase 7 — Progression et 20 activités** : défis, missions, réputation, déblocages (300+ heures).
@@ -369,9 +448,5 @@ Aucune variable d'environnement ni clé n'est nécessaire.
   sauvegarde IndexedDB, GPS et waypoints, neige qui tombe, cycle jour/nuit, ombres/audio,
   réglages de performance (workers pour la génération de tuiles, occlusion, compression).
 
-### Limites connues du lot 1
-- Les refuges ne sont pas encore des stations : E définit seulement un point de reprise.
-- Pas de sauvegarde persistante de la partie (seuls les réglages sont conservés).
-- Le relief est volontairement stylisé (low-poly, sapins et rochers instanciés).
 - Sur un navigateur sans accélération graphique (rendu logiciel), la fluidité est réduite ;
-  la qualité « Basse » est alors conseillée.
+  la qualité « Faible » est alors conseillée.
