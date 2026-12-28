@@ -42,7 +42,7 @@ export interface AirCurrent {
 
 export interface WorldArea {
   id: string;
-  kind: 'snowpark' | 'halfpipe' | 'rails' | 'freeride' | 'sled-track' | 'snowmobile-circuit';
+  kind: 'snowpark' | 'halfpipe' | 'rails' | 'freeride' | 'sled-track' | 'snowmobile-circuit' | 'vtt-piste' | 'vtt-foret' | 'speedriding' | 'skating' | 'climbing' | 'alpinism';
   name: string;
   x: number;
   z: number;
@@ -56,7 +56,7 @@ export interface TrackPoint {
 
 export interface Track {
   id: string;
-  discipline: 'sled' | 'snowmobile';
+  discipline: 'sled' | 'snowmobile' | 'skating';
   name: string;
   points: TrackPoint[];
   closed: boolean;
@@ -249,6 +249,7 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
   );
 
   // ------------------------------------------------------------ decollage parapente (decale a 26 m du spawn)
+  // Le drapeau et les mâts de decollage restent hors du champ de la camera au depart.
   {
     const lx = spawn.x + rightX * 26;
     const lz = spawn.z + rightZ * 26;
@@ -437,6 +438,149 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
       });
       pois.push({ id: 'pic-aigle', name: "Pic de l'Aigle", x: best.x, y: best.h, z: best.z, note: 'Posé d’altitude — accessible uniquement en vol' });
     }
+  }
+
+  // ------------------------------------------------------------ lot 8 : nouvelles zones
+  {
+    const cl = (v: number, lo: number, hi: number): number => clamp(v, lo, hi);
+    const dom = MAXP - 200;
+
+    // --- VTT : 3 zones balisees (station, foret, descente) ---
+    const vttStation = { x: cl(anchor.x + rightX * 95, -dom, dom), z: cl(anchor.z + rightZ * 95, -dom, dom) };
+    const vttForet = { x: cl(spawn.x + fwdX * 70 - rightX * 150, -dom, dom), z: cl(spawn.z + fwdZ * 70 - rightZ * 150, -dom, dom) };
+    const vttDescente = { x: cl(anchor.x + pf.x * 300 + rightX * 40, -dom, dom), z: cl(anchor.z + pf.z * 300 + rightZ * 40, -dom, dom) };
+    areas.push(
+      { id: 'vtt-station', kind: 'vtt-piste', name: 'Piste VTT de la station', x: vttStation.x, z: vttStation.z, r: 100 },
+      { id: 'vtt-foret', kind: 'vtt-foret', name: 'Sentier VTT de la forêt', x: vttForet.x, z: vttForet.z, r: 110 },
+      { id: 'vtt-descente', kind: 'vtt-piste', name: 'Descente VTT du Valmont', x: vttDescente.x, z: vttDescente.z, r: 130 },
+    );
+
+    // --- Speed riding : 2 pentes regulieres (pente 14 a 34 degres, denivele suffisant) ---
+    const srSlopes: Array<{ x: number; z: number; score: number }> = [];
+    for (let ring = 2; ring <= 16; ring++) {
+      const rr = ring * 70;
+      for (let ai = 0; ai < 28; ai++) {
+        const a = (ai / 28) * Math.PI * 2 + ring * 0.21;
+        const x = spawn.x + Math.cos(a) * rr;
+        const z = spawn.z + Math.sin(a) * rr;
+        if (!inDomain(x, z) || Math.abs(x) > dom || Math.abs(z) > dom) continue;
+        const sc = { h: 0, lake: false, massifIdx: -1, massifD: 1, ridge: 0, glacier: 0 };
+        hf.coreAt(x, z, sc);
+        if (sc.lake) continue;
+        const d = downhillAt(hf, x, z);
+        if (d.slope < 0.24 || d.slope > 0.6) continue;
+        const fx = Math.sin(d.yaw);
+        const fz = Math.cos(d.yaw);
+        const drop = hf.heightAt(x, z) - hf.heightAt(x + fx * 140, z + fz * 140);
+        if (drop < 38) continue;
+        // Evite les faux plats en aval immediat.
+        if (hf.heightAt(x + fx * 60, z + fz * 60) > hf.heightAt(x, z) - 12) continue;
+        const score = drop * 0.04 + d.slope * 8 - Math.abs(d.slope - 0.42) * 6;
+        srSlopes.push({ x, z, score });
+      }
+    }
+    srSlopes.sort((a, b) => b.score - a.score);
+    const srPick: Array<{ x: number; z: number }> = [];
+    for (const c of srSlopes) {
+      if (srPick.some((p) => Math.hypot(p.x - c.x, p.z - c.z) < 420)) continue;
+      srPick.push({ x: c.x, z: c.z });
+      if (srPick.length >= 2) break;
+    }
+    while (srPick.length < 2) {
+      const k = srPick.length;
+      const bx = cl(anchor.x + pf.x * (420 + k * 260) + rightX * (k === 0 ? 180 : -180), -dom, dom);
+      const bz = cl(anchor.z + pf.z * (420 + k * 260) + rightZ * (k === 0 ? 180 : -180), -dom, dom);
+      srPick.push({ x: bx, z: bz });
+    }
+    srPick.forEach((p, i) => {
+      areas.push({ id: i === 0 ? 'sr-pente-nord' : 'sr-pente-sud', kind: 'speedriding', name: i === 0 ? 'Pente de speed riding — Nord' : 'Pente de speed riding — Sud', x: p.x, z: p.z, r: 150 });
+    });
+
+    // --- Patinage : un lac gele + piste de glace ---
+    let lake: { x: number; z: number; r: number } | null = null;
+    {
+      const sc = { h: 0, lake: false, massifIdx: -1, massifD: 1, ridge: 0, glacier: 0 };
+      outerLake: for (let ring = 2; ring <= 30; ring++) {
+        const rr = ring * 80;
+        for (let ai = 0; ai < 32; ai++) {
+          const a = (ai / 32) * Math.PI * 2 + ring * 0.17;
+          const x = spawn.x + Math.cos(a) * rr;
+          const z = spawn.z + Math.sin(a) * rr;
+          if (!inDomain(x, z) || Math.abs(x) > dom || Math.abs(z) > dom) continue;
+          hf.coreAt(x, z, sc);
+          if (!sc.lake) continue;
+          // Rayon du lac dans 8 directions.
+          let minR = 400;
+          for (let k = 0; k < 8; k++) {
+            const b = (k / 8) * Math.PI * 2;
+            let d = 0;
+            for (; d < 400; d += 10) {
+              if (!inDomain(x + Math.cos(b) * d, z + Math.sin(b) * d)) break;
+              hf.coreAt(x + Math.cos(b) * d, z + Math.sin(b) * d, sc);
+              if (!sc.lake) break;
+            }
+            if (d < minR) minR = d;
+          }
+          if (minR < 55) continue;
+          lake = { x, z, r: Math.min(170, Math.max(55, minR * 0.85)) };
+          break outerLake;
+        }
+      }
+    }
+    if (!lake) {
+      const f = findFlat(hf, spawn.x, spawn.z, 120, 900, 0.05, 0, 9999, 16, 24);
+      const x = f ? f.x : cl(spawn.x + fwdX * 400, -dom, dom);
+      const z = f ? f.z : cl(spawn.z + fwdZ * 400, -dom, dom);
+      lake = { x, z, r: 90 };
+    }
+    areas.push({ id: 'lac-gele', kind: 'skating', name: 'Lac gelé du Valmont', x: lake.x, z: lake.z, r: lake.r + 12 });
+    {
+      const pts: TrackPoint[] = [];
+      const R = Math.max(24, lake.r * 0.62);
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        pts.push({ x: lake.x + Math.cos(a) * R, z: lake.z + Math.sin(a) * R });
+      }
+      tracks.push({ id: 'glace-lac', discipline: 'skating', name: 'Piste de glace du lac', points: pts, closed: true });
+    }
+
+    // --- Escalade : 3 voies sur les parois rocheuses des massifs ---
+    const routeNames = ['Voie du Belvédère', 'Voie des Aiguilles', 'Voie du Glacier'];
+    for (let mi = 0; mi < 3; mi++) {
+      const m = MASSIFS[Math.min(mi, MASSIFS.length - 1)];
+      let best: { x: number; z: number; h: number; slope: number; score: number } | null = null;
+      for (let ring = 0.12; ring <= 0.6; ring += 0.04) {
+        for (let ai = 0; ai < 48; ai++) {
+          const a = (ai / 48) * Math.PI * 2;
+          const x = m.x + Math.cos(a) * m.radius * ring;
+          const z = m.z + Math.sin(a) * m.radius * ring;
+          if (!inDomain(x, z) || Math.abs(x) > dom || Math.abs(z) > dom) continue;
+          const h = hf.heightAt(x, z);
+          if (h < 1700 || h > 3700) continue;
+          const d = downhillAt(hf, x, z);
+          if (d.slope < 0.72) continue;
+          // La paroi doit dominer : le pied est plus bas devant (acces a pied).
+          const fx = Math.sin(d.yaw);
+          const fz = Math.cos(d.yaw);
+          const foot = h - hf.heightAt(x + fx * 90, z + fz * 90);
+          if (foot < 25) continue;
+          const score = d.slope * 10 + Math.min(foot, 160) * 0.09 + h * 0.001 - Math.hypot(x - spawn.x, z - spawn.z) * 0.003;
+          if (!best || score > best.score) best = { x, z, h, slope: d.slope, score };
+        }
+      }
+      if (!best) {
+        const x = cl(m.x + m.radius * 0.3, -dom, dom);
+        const z = cl(m.z, -dom, dom);
+        best = { x, z, h: hf.heightAt(x, z), slope: 0.8, score: 0 };
+      }
+      areas.push({ id: `voie-${mi + 1}`, kind: 'climbing', name: routeNames[mi] ?? `Voie d'escalade ${mi + 1}`, x: best.x, z: best.z, r: 34 });
+    }
+
+    // --- Alpinisme : itineraire jusqu'au sommet du Pic de l'Aigle ---
+    const summitZone = landingZones.find((l) => l.summit);
+    const alpX = summitZone ? summitZone.x : MASSIFS[Math.min(2, MASSIFS.length - 1)].x;
+    const alpZ = summitZone ? summitZone.z : MASSIFS[Math.min(2, MASSIFS.length - 1)].z;
+    areas.push({ id: 'itineraire-aigle', kind: 'alpinism', name: "Itinéraire du Pic de l'Aigle", x: alpX, z: alpZ, r: 340 });
   }
 
   // ------------------------------------------------------------ objets agreges
