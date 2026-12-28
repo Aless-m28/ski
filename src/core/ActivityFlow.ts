@@ -1,7 +1,7 @@
 import type { Game } from './Game';
 import { itemById } from '../equipment/Equipment';
 import type { ActivityEvent } from '../activities/Activities';
-import { ACTIVITY_LEVEL, UNLOCKS } from '../progression/Progression';
+import { ACTIVITY_LEVEL, MEDAL_LABEL, UNLOCKS } from '../progression/Progression';
 import { levelUpText, trackMetric } from './ProgressionFlow';
 
 /** Deblocages par niveau franchis en passant de `from` a `to`. */
@@ -32,9 +32,11 @@ export function handleActivityEvents(events: ActivityEvent[], g: Game) : void {
           const it = itemById(def.unlockItem);
           if (g.equip.grant(def.unlockItem)) msg += ` · Équipement débloqué : ${it.name}`;
         }
+        msg += ` · Médaille : ${MEDAL_LABEL[res.medal]}${res.newMedal && !res.first ? ' (améliorée)' : ''}`;
+        if (res.boardRank > 0) msg += res.boardRank === 1 ? ' · Meilleur temps local' : ` · ${res.boardRank}e temps local`;
         msg += levelUpText(g, before, announceUnlocks);
         g.applyEquipment();
-        g.hud.toast(msg, 5600);
+        g.hud.toast(msg, 6400);
         trackMetric(g, 'activities', 1);
         trackMetric(g, 'credits', res.credits);
         if (def.discipline === 'vtt') trackMetric(g, 'vtt', 1);

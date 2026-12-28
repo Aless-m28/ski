@@ -5,6 +5,7 @@ import { DISCIPLINE_META } from '../equipment/Equipment';
 import { DIFFICULTY_META, TRAIL_TYPE_LABEL } from '../world/Trails';
 import { ZONE_LEVEL, type Totals } from '../progression/Progression';
 
+/** Barre des disciplines : touche, etat (active / possible / bloquee) et equipement. */
 export function updateDisciplineHud(g: Game): void {
   const chips: DisciplineChip[] = [];
   for (const id of DISCIPLINE_IDS) {
@@ -107,5 +108,9 @@ export function refreshMenu(g: Game): void {
     activities: g.activities.length,
     records: g.activities.length,
   };
+  const claimed = g.progress.claimCollectionRewards(totals);
+  if (claimed.names.length > 0) {
+    g.hud.toast(`Récompense de collection : ${claimed.names.join(', ')} · +${claimed.credits} crédits · +${claimed.xp} XP`, 5200);
+  }
   g.menu.setProgress(g.progress, totals, g.activities, g.trails.trails);
 }

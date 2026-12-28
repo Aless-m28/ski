@@ -8,7 +8,7 @@ import type { TerrainLike } from '../physics/Terrain';
  */
 export class SnowSpray {
   readonly points: THREE.Points;
-  private readonly max = 420;
+  private readonly max = 560;
   private readonly pos: Float32Array;
   private readonly vel: Float32Array;
   private readonly life: Float32Array;
@@ -33,10 +33,10 @@ export class SnowSpray {
 
     this.mat = new THREE.PointsMaterial({
       color: 0xf6f9ff,
-      size: 0.2,
+      size: 0.26,
       sizeAttenuation: true,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.86,
       depthWrite: false,
       fog: true,
     });
@@ -77,9 +77,9 @@ export class SnowSpray {
       let rate = 0;
       if (slip > 1.2) rate += slip * 10;
       if (brake && s.speed > 3) rate += 26;
-      if (s.edge > 0.6 && s.speed > 12) rate += 6;
+      if (s.edge > 0.45 && s.speed > 8) rate += 10;
       // Poudreuse : gerbes declenchees par les skis en virage (carres qui poussent la neige).
-      if (s.snow === 'powder' && s.carve > 0.25 && s.speed > 4) rate += 10 + s.carve * 22;
+      if (s.snow === 'powder' && s.carve > 0.2 && s.speed > 4) rate += 20 + s.carve * 44;
       this.carry += rate * dt;
       const fx = Math.sin(s.yaw);
       const fz = Math.cos(s.yaw);
@@ -93,13 +93,13 @@ export class SnowSpray {
         const px = s.pos.x - fx * 0.4 + rx * side * 0.16;
         const pz = s.pos.z - fz * 0.4 + rz * side * 0.16;
         const py = terrain.heightAt(px, pz) + 0.08;
-        const out = 1.2 + Math.random() * 2.2 + Math.min(4, slip * 0.4);
+        const out = 1.4 + Math.random() * 2.6 + Math.min(4.5, slip * 0.45);
         this.spawn(
           px,
           py,
           pz,
           rx * lateral * out * (0.5 + Math.random() * 0.5) + fx * s.speed * back * 0.35,
-          1.1 + Math.random() * 1.9,
+          1.3 + Math.random() * 2.3,
           rz * lateral * out * (0.5 + Math.random() * 0.5) + fz * s.speed * back * 0.35,
           0.45 + Math.random() * 0.45,
         );
