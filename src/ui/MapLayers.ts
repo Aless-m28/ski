@@ -4,9 +4,9 @@ import type { MapView } from './MapView';
 import { MAP_SIZE } from './MapBase';
 
 /**
- * Calque mis en cache (remontees, pistes, stations). En zoom (>= 1,75), le
- * calque est redessine a 3x la resolution pour que les 268 pistes restent
- * nettes et lisibles.
+ * Calque mis en cache (remontees, pistes). En zoom (>= 1,75), le calque est
+ * redessine a 3x la resolution pour que les 268 pistes restent nettes et
+ * lisibles.
  */
 export function ensureTrailLayer(m: MapView): void {
   // Resolution du calque : 3x des x1,75, 4x a partir de x3,5 (nettete en zoom max).
@@ -57,42 +57,52 @@ export function ensureTrailLayer(m: MapView): void {
     c.restore();
   }
 
-  // Stations et villages : halo, icone maison et nom.
-  if (m.layers.stations) {
-    for (const r of m.resorts) {
-      const x = px(r.x);
-      const y = py(r.z);
-      c.save();
-      c.beginPath();
-      c.arc(x, y, 17, 0, Math.PI * 2);
-      c.fillStyle = 'rgba(255, 190, 100, 0.2)';
-      c.fill();
-      c.fillStyle = '#ffcf7a';
-      c.strokeStyle = '#24140a';
-      c.lineWidth = 1.6;
-      c.beginPath();
-      c.moveTo(x - 9, y + 7);
-      c.lineTo(x - 9, y - 2);
-      c.lineTo(x, y - 10);
-      c.lineTo(x + 9, y - 2);
-      c.lineTo(x + 9, y + 7);
-      c.closePath();
-      c.fill();
-      c.stroke();
-      c.fillStyle = '#7a2f17';
-      c.fillRect(x - 2, y, 4, 7);
-      c.font = '700 11.5px system-ui, sans-serif';
-      c.textAlign = 'center';
-      c.textBaseline = 'top';
-      c.lineWidth = 3.2;
-      c.strokeStyle = 'rgba(8, 16, 32, 0.88)';
-      c.strokeText(r.name, x, y + 12);
-      c.fillStyle = '#ffe9c4';
-      c.fillText(r.name, x, y + 12);
-      c.restore();
-    }
-  }
+  // Stations et villages : dessines par MapView a taille constante (icone et nom
+  // ne doivent pas grossir avec le zoom).
   m.trailLayer = cv;
+}
+
+/**
+ * Stations et villages : icone maison + nom, a taille constante a l'ecran
+ * (dessines par-dessus le calque mis en cache, donc jamais grossis par le zoom).
+ */
+export function drawStationsOverlay(m: MapView, ctx: CanvasRenderingContext2D, z: number, vr: { x0: number; y0: number; x1: number; y1: number }): void {
+  if (!m.layers.stations) return;
+  for (const r of m.resorts) {
+    const x = ((r.x + WORLD.half) / WORLD.size) * MAP_SIZE;
+    const y = ((r.z + WORLD.half) / WORLD.size) * MAP_SIZE;
+    const rr = 17 / z;
+    if (x < vr.x0 - rr * 2 || x > vr.x1 + rr * 2 || y < vr.y0 - rr * 2 || y > vr.y1 + rr * 2) continue;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, rr, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 190, 100, 0.2)';
+    ctx.fill();
+    ctx.fillStyle = '#ffcf7a';
+    ctx.strokeStyle = '#24140a';
+    ctx.lineWidth = 1.6 / z;
+    ctx.beginPath();
+    ctx.moveTo(x - 9 / z, y + 7 / z);
+    ctx.lineTo(x - 9 / z, y - 2 / z);
+    ctx.lineTo(x, y - 10 / z);
+    ctx.lineTo(x + 9 / z, y - 2 / z);
+    ctx.lineTo(x + 9 / z, y + 7 / z);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#7a2f17';
+    ctx.fillRect(x - 2 / z, y, 4 / z, 7 / z);
+    ctx.font = `700 ${11.5 / z}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(255, 233, 196, 0)'; // no-op : garde le style avant le trace
+    ctx.lineWidth = 3.2 / z;
+    ctx.strokeStyle = 'rgba(8, 16, 32, 0.88)';
+    ctx.strokeText(r.name, x, y + 12 / z);
+    ctx.fillStyle = '#ffe9c4';
+    ctx.fillText(r.name, x, y + 12 / z);
+    ctx.restore();
+  }
 }
 
 /**

@@ -10,8 +10,8 @@ export const MAP_GRID = 1024;
 export const MAP_BASE_PX = 2048;
 
 /**
- * Fond de carte topographique : relief ombre (rampe hypsometrique, lacs),
- * noms des massifs, echelle et fleche du nord. Calcule une seule fois.
+ * Fond de carte topographique : relief ombre (rampe hypsometrique, lacs).
+ * Calcule une seule fois.
  */
 export function buildMapBase(hf: Heightfield): HTMLCanvasElement {
     const off = document.createElement('canvas');
@@ -76,6 +76,22 @@ export function buildMapBase(hf: Heightfield): HTMLCanvasElement {
     const bctx = base.getContext('2d')!;
     bctx.imageSmoothingEnabled = true;
     bctx.drawImage(off, 0, 0, MAP_BASE_PX, MAP_BASE_PX);
+    return base;
+}
+
+/**
+ * Copie du fond avec les annotations fixes (noms des massifs, echelle, nord).
+ * Utilisee seulement pour la vue globale : en zoom, les libelles fixes
+ * grossiraient avec l'image, la carte zoomee n'affiche que le relief pur et
+ * dessine ses libelles a taille constante.
+ */
+export function buildMapLabels(relief: HTMLCanvasElement): HTMLCanvasElement {
+    const base = document.createElement('canvas');
+    base.width = MAP_BASE_PX;
+    base.height = MAP_BASE_PX;
+    const bctx = base.getContext('2d')!;
+    bctx.imageSmoothingEnabled = true;
+    bctx.drawImage(relief, 0, 0);
     // Annotations dessinees dans le repere logique (0..MAP_SIZE) puis agrandies.
     const k = MAP_BASE_PX / MAP_SIZE;
     bctx.scale(k, k);
