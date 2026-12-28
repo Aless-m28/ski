@@ -1,0 +1,30 @@
+name: Trigger deploy Lot 6
+
+on:
+  push:
+    paths:
+      - '.github/workflows/lot6-trigger.yml'
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Dispatch deploy and remove trigger
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh workflow run deploy.yml --ref main
+          sleep 8
+          git rm .github/workflows/lot6-trigger.yml
+          git config user.name "Aless-m28"
+          git config user.email "malessio869@gmail.com"
+          git commit -m "ci - retire le declencheur Lot 6"
+          git push origin HEAD:main
