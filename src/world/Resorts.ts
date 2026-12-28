@@ -203,8 +203,21 @@ export function buildResorts(hf: Heightfield, lifts: LiftDef[]): ResortDef[] {
   for (const spec of SITES) {
     const lift = lifts.find((l) => l.id === spec.liftId) ?? lifts[0];
     if (!lift) continue;
-    const plaza = findPlaza(hf, lift.bottom.x, lift.bottom.z);
+    let plaza = findPlaza(hf, lift.bottom.x, lift.bottom.z);
+    // Place et auvent « Location de skis » degages du point d'embarquement :
+    // si la place tombe sur la gare aval, on la decale de 26 m en aval de la ligne.
+    if (Math.hypot(plaza.x - lift.bottom.x, plaza.z - lift.bottom.z) <= 6) {
+      const lx = lift.top.x - lift.bottom.x;
+      const lz = lift.top.z - lift.bottom.z;
+      const ll = Math.hypot(lx, lz) || 1;
+      const ax = lift.bottom.x - (lx / ll) * 26;
+      const az = lift.bottom.z - (lz / ll) * 26;
+      const g = groundAt(hf, ax, az);
+      plaza = g.ok ? { x: ax, z: az, y: g.y } : findPlaza(hf, ax, az);
+    }
     const buildings: ResortBuilding[] = [];
+    // Aucun batiment (ni son auvent) a moins de 22 m du point d'embarquement.
+    const nearLiftFoot = (q: Placed): boolean => Math.hypot(q.x - lift.bottom.x, q.z - lift.bottom.z) < 22;
 
     const add = (
       type: ResortBuildingType,
@@ -219,12 +232,18 @@ export function buildResorts(hf: Heightfield, lifts: LiftDef[]): ResortDef[] {
       fixed?: Placed,
     ): void => {
       let p = fixed ?? placeOnRing(hf, plaza.x, plaza.z, plaza.y, angle, ring, maxSlope);
-      // Repli : on decale l'angle et on tolere une pente plus forte (soubassement profond).
+      if (p && !fixed && nearLiftFoot(p)) p = null;
+      // Repli : on decale l'angle, on eloigne et on tolere une pente plus forte.
       if (!p && !fixed) {
-        for (const [lim, dy] of [[maxSlope + 0.22, 19], [0.8, 26]]) {
-          for (const da of [0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.6, -1.6]) {
-            p = placeOnRing(hf, plaza.x, plaza.z, plaza.y, angle + da, ring, lim, dy);
-            if (p) break;
+        for (const [lim, dy] of [[maxSlope, 18], [maxSlope + 22 * 0.01, 21], [0.8, 28]]) {
+          for (let extra = 0; extra <= 18 && !p; extra += 9) {
+            for (const da of [0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.6, -1.6, 2.2, -2.2, 2.8, -2.8, Math.PI]) {
+              const q = placeOnRing(hf, plaza.x, plaza.z, plaza.y, angle + da, ring + extra, lim, dy);
+              if (q && !nearLiftFoot(q)) {
+                p = q;
+                break;
+              }
+            }
           }
           if (p) break;
         }
