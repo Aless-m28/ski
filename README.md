@@ -396,7 +396,9 @@ Aucune variable d'environnement ni clé n'est nécessaire.
 - [x] 36 PNJ vivants (skieurs sur pistes, terrasses / place, employés aux gares).
 - [x] Carte M : calques, surlignage et téléportation sur une piste, filtres ; menu onglet
       Pistes ; HUD de piste ; 330 destinations (268 pistes, 3 stations).
-- [x] 139 tests unitaires verts (lot 4 : 7 pistes, 4 stations / refuges), typecheck, build OK.
+- [x] 140 tests unitaires verts (lot 4 : 7 pistes, 5 stations / refuges), typecheck, build OK.
+- [x] Halle d’embarquement des Crêtes décalée hors du pied de la remontée : la téléportation
+      carte vers « Télésiège des Crêtes — aval » ne fait plus tomber dans le bâtiment.
 
 ### Fait (lot 3 — graphismes, ski animé, caméra V, remontées, téléportation)
 - [x] Arbres 3D multi-essences avec neige, rochers sculptés, `InstancedMesh` + LOD.
