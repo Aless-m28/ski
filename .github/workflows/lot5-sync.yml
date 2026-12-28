@@ -1,6 +1,9 @@
 name: Lot5 sync
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/lot5-sync.yml'
 jobs:
   sync:
     runs-on: ubuntu-latest
