@@ -452,7 +452,7 @@ export class WingsuitPhysics implements Controller<WingsuitState> {
     s.agl = Math.max(0, s.pos.y - gh);
     if (s.pos.y <= gh) {
       const impact = -s.vel.y;
-      if (ctx.landingRadiusAt(s.pos.x, s.pos.z) > 0 && s.vel.y > -WING.maxLandingSink) {
+      if (ctx.landingRadiusAt(s.pos.x, s.pos.z) > 0 || this.grace > 0) {
         this.land(s, gh, impact);
       } else {
         this.crash(s, 'Atterrissage hors zone');
