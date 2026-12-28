@@ -2,7 +2,6 @@ import type { Game } from './Game';
 import type { DisciplineChip } from '../ui/Hud';
 import { DISCIPLINE_IDS } from '../disciplines/types';
 import { DISCIPLINE_META } from '../equipment/Equipment';
-import { keyLabel } from './Settings';
 import { DIFFICULTY_META, TRAIL_TYPE_LABEL } from '../world/Trails';
 import { ZONE_LEVEL, type Totals } from '../progression/Progression';
 
@@ -15,13 +14,13 @@ export function updateDisciplineHud(g: Game): void {
     if (chk.ok && chk.launch) {
       const req = ZONE_LEVEL[chk.launch.id] ?? 0;
       if (req > 0 && g.progress.level() < req) {
-        chips.push({ id, key: keyLabel(g.settings.data.keys[id]), name: DISCIPLINE_META[id].short, state: 'blocked', reason: `Niveau ${req} requis` });
+        chips.push({ id, key: g.settings.keyLabel(g.settings.data.keys[id]), name: DISCIPLINE_META[id].short, state: 'blocked', reason: `Niveau ${req} requis` });
         continue;
       }
     }
     chips.push({
       id,
-      key: keyLabel(g.settings.data.keys[id]),
+      key: g.settings.keyLabel(g.settings.data.keys[id]),
       name: DISCIPLINE_META[id].short,
       state: id === g.dm.current ? 'current' : chk.ok ? 'ok' : 'blocked',
       reason: blockedReason,
@@ -91,7 +90,10 @@ export function updateTrailHud(g: Game): void {
 /** Met a jour tout le menu (reglages, equipement, activites, pistes). */
 export function refreshMenu(g: Game): void {
   g.menu.setState(g.settings.data.camera, g.settings.data.quality, g.settings.data.sensitivity, g.checkpoint?.name ?? null);
-  g.menu.setKeys(g.settings.data.keys);
+  g.menu.setSettings(g.settings);
+  g.menu.setGuide(g.guide?.dest.id ?? null);
+  g.menu.setSave(g.save.profiles(), g.save.activeId());
+  g.menu.setPadStatus(g.padStatusText());
   g.menu.setEquipment(g.equip);
   const run = g.runner.run;
   g.menu.setActivities(g.activities, g.progress, run?.def.id ?? null, run?.status ?? null);
