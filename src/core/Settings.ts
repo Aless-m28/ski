@@ -101,7 +101,7 @@ export function nextCameraMode(current: CameraMode): CameraMode {
   return CAMERA_MODES[(idx + 1) % CAMERA_MODES.length].id;
 }
 
-/** Raccourcis par defaut des disciplines : 1 ski, 2 snowboard, 3 wingsuit, 4 parapente, 5 luge, 6 snowmobile. */
+/** Raccourcis par defaut des disciplines : 1 ski, 2 snowboard, 3 wingsuit, 4 parapente, 5 luge, 6 snowmobile, 7 VTT, 8 speed riding, 9 patinage, 0 alpinisme. */
 export const DEFAULT_DISCIPLINE_KEYS: Record<DisciplineId, string> = {
   ski: 'Digit1',
   snowboard: 'Digit2',
@@ -109,11 +109,15 @@ export const DEFAULT_DISCIPLINE_KEYS: Record<DisciplineId, string> = {
   paraglider: 'Digit4',
   sled: 'Digit5',
   snowmobile: 'Digit6',
+  vtt: 'Digit7',
+  speedriding: 'Digit8',
+  skating: 'Digit9',
+  alpinism: 'Digit0',
 };
 
 /**
  * Touches historiquement reservees (touches de commandes du jeu).
- * Conserve pour compatibilite : seules Escape et les codes inconnus ne sont plus assignables.
+ * Conservé pour compatibilité : seules Escape et les codes inconnus ne sont plus assignables.
  */
 export const RESERVED_KEYS = new Set([
   'Escape',

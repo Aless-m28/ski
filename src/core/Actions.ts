@@ -60,6 +60,10 @@ const BASE_ACTIONS: ActionDef[] = [
   { id: 'disc:paraglider', label: `${DISCIPLINE_META.paraglider.name}`, group: 'Disciplines', keys: ['Digit4'], pad: [] },
   { id: 'disc:sled', label: `${DISCIPLINE_META.sled.name}`, group: 'Disciplines', keys: ['Digit5'], pad: [] },
   { id: 'disc:snowmobile', label: `${DISCIPLINE_META.snowmobile.name}`, group: 'Disciplines', keys: ['Digit6'], pad: [] },
+  { id: 'disc:vtt', label: `${DISCIPLINE_META.vtt.name}`, group: 'Disciplines', keys: ['Digit7'], pad: [] },
+  { id: 'disc:speedriding', label: `${DISCIPLINE_META.speedriding.name}`, group: 'Disciplines', keys: ['Digit8'], pad: [] },
+  { id: 'disc:skating', label: `${DISCIPLINE_META.skating.name}`, group: 'Disciplines', keys: ['Digit9'], pad: [] },
+  { id: 'disc:alpinism', label: `${DISCIPLINE_META.alpinism.name}`, group: 'Disciplines', keys: ['Digit0'], pad: [] },
 ];
 
 export const ACTIONS: ActionDef[] = BASE_ACTIONS;
