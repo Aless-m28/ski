@@ -50,26 +50,26 @@ import { TrailViews } from '../render/TrailViews';
 import { NpcViews } from '../render/NpcViews';
 import type { Vec3 } from '../physics/Terrain';
 import { camBlockedAt, buildPanelObstacles, shortPadName, saveExport, saveImport, toggleGuideFlow, guideToFlow, stopGuideFlow, updateGpsFlow } from './GameExtras';
-
+import { WeatherSim } from './Weather';
+import { WeatherFx } from '../render/WeatherFx';
+import { AudioEngine } from '../audio/AudioEngine';
+import { PerfMeter } from './PerfMeter';
+import { bindAudio, effectiveSnow, initAtmosphere, updateAtmosphere, updateAtmosphereUi, weatherAuto, weatherPick, timeDynamic, setHour, setHeadlamp, setMix, setMute, startPerfTest } from './Atmosphere';
 type Phase = 'loading' | 'start' | 'playing' | 'menu' | 'map';
-
 interface Checkpoint {
   x: number;
   z: number;
   yaw: number;
   name: string;
 }
-
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const e = document.getElementById(id);
   if (!e) throw new Error(`Element manquant : #${id}`);
   return e as T;
 }
-
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
-
 /**
  * Orchestrateur du jeu : monde, streaming, disciplines, physique, activites,
  * equipement, remontees, teleportation, rendu (ciel, post-traitement), entrees
@@ -96,10 +96,13 @@ export class Game {
   readonly rig: CameraRig;
   readonly player: PlayerView;
   readonly spray: SnowSpray;
+  readonly weather = new WeatherSim(9);
+  readonly perf = new PerfMeter();
+  readonly audio = new AudioEngine();
+  readonly weatherFx: WeatherFx;
+  fogBase = 0.0001;
   readonly featureViews: WorldFeatureViews;
   readonly lookPreview: LookPreview;
-
-  // Monde enrichi (sites, modules, courants), remontees et disciplines.
   readonly features: WorldFeatures;
   readonly ramps: RampField;
   readonly terrain: FeatureTerrain;
@@ -129,14 +132,12 @@ export class Game {
   private lastRigMode = 'ground';
   /** Volumes des panneaux de piste (depart, bifurcation) pour la collision camera. */
   camObstacles: Array<{ x: number; z: number; r: number; y: number; h: number }> = [];
-
   readonly spawn: SpawnPoint;
   sites: BuildingSite[] = [];
   buildingDefs: BuildingDef[] = [];
   checkpoint: Checkpoint | null = null;
   nearBuilding: BuildingDef | null = null;
   nearLift: { lift: LiftDef; side: 'bottom' | 'top'; dist: number } | null = null;
-
   phase: Phase = 'loading';
   mapReturn: 'playing' | 'menu' | 'start' = 'playing';
   last = 0;
@@ -154,51 +155,41 @@ export class Game {
   /** Duree d'affichage du bandeau d'arrivee apres une teleportation. */
   destBannerT = 0;
   teleporting = false;
-  // Suivi de progression (sauts, distance, piste en cours).
   private lastJumps = 0;
   private lastDist = 0;
   private pendingDist = 0;
   private trailRun: { id: string; dist: number; done: boolean } | null = null;
-
-  // Contexte partage des pas de physique (reutilise, sans allocation par pas).
   readonly stepCtx: StepContext;
   readonly airScratch: Vec3 = { x: 0, y: 0, z: 0 };
   readonly frameInput: PlayerInput = { ...NEUTRAL_INPUT };
   readonly rideView: RigState;
-
   readonly loadingEl = byId('loading');
   readonly loadingFill = byId('loading-fill');
   readonly loadingText = byId('loading-text');
   readonly startEl = byId('start');
   readonly startInfo = byId('start-info');
   readonly fadeEl = byId('fade');
-
   constructor(canvas: HTMLCanvasElement, save: SaveStore) {
     this.save = save;
-    // Progression : lecture synchrone (profil actif), miroir IndexedDB via SaveStore.
     this.progress = new Progress(save.storage());
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = new THREE.Color(0xbfd6ee);
-
-    // Monde : relief, sites et modules physiques.
     this.spawn = this.hf.findSpawn();
     this.features = buildWorldFeatures(this.hf, this.spawn);
     this.ramps = new RampField(this.features.ramps);
     this.terrain = new FeatureTerrain(this.hf, this.ramps);
     this.activities = buildActivities(this.hf, this.features, this.spawn);
-
     const snowTex = createSnowTexture();
     this.props = new WorldProps(this.hf, this.biome);
-    // Remontees, reseau de pistes (250+), stations / villages, refuges de bord de piste.
+    this.props.addClearing(this.spawn.x, this.spawn.z, 24);
     this.lifts = buildLifts(this.hf, this.spawn);
     this.trails = buildTrails(this.hf, this.lifts, this.spawn);
     this.resorts = buildResorts(this.hf, this.lifts);
     this.trailRefuges = buildTrailRefuges(this.hf, this.trails);
     this.props.setTrails(this.trails);
-    // Pistes damees : bande lissee + corduroy dans le shader du terrain.
     const groomTracks = this.trails.trails
       .filter((t) => t.type === 'groomed' || t.type === 'mogul')
       .map((t) => ({ points: t.points, discipline: 'trail', halfWidth: t.width / 2 + 1.5 }));
@@ -208,62 +199,53 @@ export class Game {
     });
     this.sky = new Sky(this.scene);
     this.sky.setShadows(true);
-
-    // Joueur, camera, particules, disciplines.
     const probe = (x: number, z: number, y: number, r: number) => this.props.probe(x, z, y, r);
     this.dm = new DisciplineManager(this.terrain, probe, this.features);
     this.rig = new CameraRig(window.innerWidth / Math.max(1, window.innerHeight), this.terrain);
     this.rig.sensitivity = this.settings.data.sensitivity;
-    // Collision camera : batiments, pylones, arbres/rochers proches et terrain.
     this.rig.blocker = (x, y, z) => this.camBlocked(x, y, z);
     this.player = new PlayerView(this.scene, this.terrain);
     this.spray = new SnowSpray(this.scene);
     this.featureViews = new WorldFeatureViews(this.scene, this.hf, this.features);
     this.posts = new PostFX(this.renderer, this.scene, this.rig.camera);
-
-    // Remontees mecaniques (gares, lignes, porteurs), balisage, stations et PNJ.
+    this.weatherFx = new WeatherFx(this.scene);
     this.liftSys = new LiftSystem(this.lifts);
     this.liftViews = new LiftViews(this.scene, this.hf, this.lifts);
     this.trailViews = new TrailViews(this.scene, this.hf, this.trails, this.activities.map((a) => ({ x: a.site.x, z: a.site.z, yaw: a.site.yaw, discipline: a.discipline })));
     this.resortViews = new ResortViews(this.scene, this.resorts, this.trailRefuges);
     this.npcViews = new NpcViews(this.scene, this.hf, this.lifts, this.trails, this.resorts);
-    // Panneaux de piste (memes positions que TrailViews) : volumes pour la collision camera.
     this.camObstacles = buildPanelObstacles(this.hf, this.trails);
-    // Destinations : points d'interet, stations et villages, puis une entree par piste.
     this.mapDests = sortDestinations([
       ...buildDestinations(this.hf, this.features, { defs: this.lifts }, this.spawn, this.activities),
       ...this.resorts.map(resortDest),
       ...this.trails.trails.map(trailDest),
     ]);
-
     this.rideView = this.dm.view();
-
     this.stepCtx = {
       terrain: this.terrain,
       snow: 'packed',
       probe,
       airAt: (x, y, z, out) => {
-        out.x = 0;
-        out.y = 0;
-        out.z = 0;
-        return this.features.currentAt(x, y, z, out);
+        const has = this.features.currentAt(x, y, z, out);
+        if (!has) {
+          out.x = 0;
+          out.y = 0;
+          out.z = 0;
+        }
+        return has;
       },
+      wind: { x: 0, z: 0 },
       landingRadiusAt: (x, z) => {
         const zone = this.features.landingAt(x, z);
         if (!zone) return 0;
-        // Zone verrouillee avant son niveau : pas de posé possible (compte comme une chute).
         if (this.progress.level() < (ZONE_LEVEL[zone.id] ?? 0)) return 0;
         return zone.r;
       },
     };
     void this.airScratch;
-
-    // Progression et equipement (profil actif + miroir IndexedDB).
     this.equip = new EquipmentStore(this.progress, save.equipKey(), (json) => save.mirrorEquip(json));
     this.applyEquipment();
     applyLook(this);
-
-    // Entrees et interface.
     this.input = new Input(canvas, this.settings);
     this.input.onGamepadChange = (kind, name) => {
       if (kind === 'connected') {
@@ -378,6 +360,14 @@ export class Game {
       onProfileDelete: (id) => this.handleProfileDelete(id),
       onExport: () => this.exportSave(),
       onImportText: (text) => this.importSave(text),
+      onWeatherAuto: (v) => weatherAuto(this, v),
+      onWeather: (id) => weatherPick(this, id),
+      onTimeDynamic: (v) => timeDynamic(this, v),
+      onHour: (h) => setHour(this, h),
+      onHeadlamp: (v) => setHeadlamp(this, v),
+      onMix: (b, v) => setMix(this, b, v),
+      onMute: (v) => setMute(this, v),
+      onPerfTest: () => startPerfTest(this),
     });
     this.map = new MapView(
       this.hf,
@@ -393,24 +383,19 @@ export class Game {
     this.gpsViews = new GpsViews(this.scene);
     this.lookPreview = new LookPreview(byId<HTMLCanvasElement>('look-preview'), this.dm.view(), this.equip);
     this.syncLookPreview();
-
     byId('btn-start').addEventListener('click', () => this.startGame());
     byId('btn-start-map').addEventListener('click', () => this.openMap('start'));
     canvas.addEventListener('click', () => {
       if (this.phase === 'playing' && !this.input.locked) this.requestLock();
     });
-    window.addEventListener('resize', () => this.onResize());
-
-    // Placement initial : ski au depart.
+        window.addEventListener('resize', () => this.onResize());
+    bindAudio(this);
+    initAtmosphere(this);
     this.placeAt('ski', this.spawn.x, this.spawn.z, this.spawn.yaw);
-
     this.onResize();
     this.applyQuality(this.settings.data.quality, false);
     this.refreshMenu();
   }
-
-  // ------------------------------------------------------------------ boot
-
   async boot(): Promise<void> {
     const sp = this.spawn;
     const steps: Array<[string, () => void]> = [
@@ -426,7 +411,6 @@ export class Game {
         () => {
           const built = createBuildings(this.sites);
           this.scene.add(built.group);
-          // Collisions : refuges + batiments des stations + refuges de bord de piste.
           this.buildingDefs = [...built.defs, ...resortBuildingDefs(this.resorts), ...this.trailRefuges.map((r) => r.def)];
           this.props.setBuildings(this.buildingDefs);
         },
@@ -445,9 +429,7 @@ export class Game {
     this.loadingFill.style.width = '100%';
     this.loadingText.textContent = 'Prêt.';
     await nextFrame();
-
     this.placeAt('ski', sp.x, sp.z, sp.yaw);
-    // Camera cinematique pour l'ecran d'accueil.
     this.rig.setMode('cinematic');
     const v = this.dm.view();
     this.rig.update(v, 0.016, 0);
@@ -457,38 +439,31 @@ export class Game {
     this.trailViews.update(0, 0);
     this.resortViews.update(0);
     this.npcViews.update(0, 0);
-
     const slope = (this.hf.slopeAngle(sp.x, sp.z) * 180) / Math.PI;
     this.startInfo.textContent = `${sp.massif} · ${Math.round(sp.altitude).toLocaleString('fr-FR')} m · pente ${slope.toFixed(0)}° · domaine de ${WORLD.size / 1000} km · ${MASSIFS.length} massifs · ${DISCIPLINE_IDS.length} disciplines · ${this.lifts.length} remontées · ${this.trails.trails.length} pistes · ${this.resorts.length} stations`;
-
     this.loadingEl.classList.add('hidden');
     this.startEl.classList.remove('hidden');
     this.phase = 'start';
     this.last = performance.now();
     requestAnimationFrame(this.loop);
   }
-
-  // ------------------------------------------------------------------ boucle
-
   readonly loop = (now: number): void => {
     requestAnimationFrame(this.loop);
     const dtRaw = (now - this.last) / 1000;
     this.last = now;
     const dt = clamp(dtRaw, 0, 0.1);
     this.elapsed += dt;
-    if (dtRaw > 0 && dtRaw < 0.5) this.frameMs += (dtRaw * 1000 - this.frameMs) * 0.06;
-    this.fps = 1000 / Math.max(1, this.frameMs);
+    this.perf.sample(dtRaw);
+    this.frameMs = this.perf.frameMs;
+    this.fps = this.perf.fps;
     this.frames++;
     this.step(dt, now / 1000);
-    // Rendu : post-traitement (bloom, SMAA, vignette, ACES) ou rendu direct selon le preset.
     this.renderer.autoClear = true;
     this.posts.render(dt);
     if (this.phase === 'menu' && this.menu.visible && this.menu.activeTab === 'looks') this.lookPreview.render(dt);
   };
-
   step(dt: number, time: number): void {
     if (this.phase === 'loading') return;
-    // Manettes : lecture + detection de branchement (message discret a la connexion).
     this.input.update(dt);
     const padOn = this.input.padConnected;
     if (padOn !== this.lastPadConnected) {
@@ -501,12 +476,11 @@ export class Game {
       this.refreshMenu();
     }
     this.sky.tick(time);
+    updateAtmosphere(this, dt);
     this.liftViews.update(dt, time);
     this.trailViews.update(dt, time);
     this.resortViews.update(time);
     this.npcViews.update(dt, time);
-
-    // Raccourcis globaux (touches remappables + manette).
     if (this.input.actionPressed('menu')) {
       if (this.phase === 'playing') this.openMenu();
       else if (this.phase === 'menu') this.closeMenu();
@@ -524,8 +498,6 @@ export class Game {
       else if (this.phase === 'menu') this.closeMenu();
       else if (this.phase === 'playing') this.openMenu();
     }
-
-    // Camera et mini-carte pendant la partie.
     if (this.phase === 'playing') {
       if (this.input.actionPressed('camera')) this.setCamera(nextCameraMode(this.rig.mode));
       if (this.input.actionPressed('minimap')) {
@@ -535,16 +507,13 @@ export class Game {
         this.hud.toast(`Mini-carte : ${this.settings.data.minimap ? 'affichée' : 'masquée'} (N)`, 1500);
       }
     }
-
     if (this.phase === 'playing') {
-      // Perte de capture de souris (Echap) : ouverture du menu.
       if (this.input.locked) this.wasLocked = true;
       else if (this.wasLocked) {
         this.wasLocked = false;
         this.openMenu();
       }
     }
-
     if (this.phase === 'start') {
       const v = this.dm.view();
       this.rig.update(v, dt, time);
@@ -552,23 +521,17 @@ export class Game {
       this.updateWorldStreaming();
       return;
     }
-
     if (this.phase !== 'playing') return;
-
-    // ------------------------------------------------------- remontee en cours
     const ride = this.liftSys.ride();
     if (ride) {
       this.stepLiftRide(ride, dt, time);
       return;
     }
-
-    // ------------------------------------------------------------- entrees (actions remappables + manette)
     if (this.input.actionPressed('jump')) this.pendingJump = true;
     this.input.actionPressed('forward');
     const left = this.input.actionDown('left');
     const right = this.input.actionDown('right');
     const keySteer = (right ? 1 : 0) - (left ? 1 : 0);
-    // Stick gauche analogique si une manette est active, sinon touches.
     const targetSteer = Math.abs(this.input.padSteer) > 0.05 ? this.input.padSteer : keySteer;
     this.steer = damp(this.steer, clamp(targetSteer, -1, 1), 11, dt);
     const inp = this.frameInput;
@@ -579,13 +542,9 @@ export class Game {
     inp.brake = this.input.actionDown('brake');
     inp.jump = this.input.actionDown('jump') || this.pendingJump;
     inp.recover = this.input.actionDown('recover');
-
-    // Changement de discipline (raccourcis remappables).
     for (const id of DISCIPLINE_IDS) {
       if (this.input.actionPressed(`disc:${id}` as ActionId)) this.trySwitch(id);
     }
-
-    // ------------------------------------------------------------ physique
     this.acc += dt;
     const fixed = PHYS.fixedDt;
     let n = 0;
@@ -593,7 +552,7 @@ export class Game {
     let landedAt: { x: number; z: number } | null = null;
     while (this.acc >= fixed && n < 12) {
       const cur = this.dm.view();
-      this.stepCtx.snow = this.biome.snowAt(cur.pos.x, cur.pos.z);
+      this.stepCtx.snow = effectiveSnow(this, this.biome.snowAt(cur.pos.x, cur.pos.z));
       const before = cur;
       this.dm.step(inp, fixed, this.stepCtx);
       const after = this.dm.view();
@@ -611,12 +570,9 @@ export class Game {
     }
     if (n >= 12) this.acc = 0;
     this.pendingJump = false;
-
     if (landedAt) this.onFlightLanded(landedAt);
     if (events.length > 0) this.handleActivityEvents(events);
-
     const v = this.dm.view();
-    // Chute : vibration de manette (si disponible) au debut de l'etat « chute ».
     if (v.mode === 'crashed' && this.lastRigMode !== 'crashed') this.input.rumble(0.55, 0.3, 220);
     this.lastRigMode = v.mode;
     if (this.lastDisc !== this.dm.current) {
@@ -625,8 +581,6 @@ export class Game {
       this.spray.reset();
     }
     this.trackRun(v, dt);
-
-    // --------------------------------------------------------- interaction
     this.nearBuilding = this.props.nearestBuilding(v.pos.x, v.pos.z, 12);
     this.nearLift = v.mode === 'ground' ? this.liftSys.nearest(v.pos.x, v.pos.z, 11) : null;
     if (this.input.actionPressed('interact')) {
@@ -634,8 +588,6 @@ export class Game {
       else if (this.nearBuilding) this.setCheckpoint(this.nearBuilding);
       else this.hud.toast('Aucune remontée ni refuge à proximité', 1800);
     }
-
-    // -------------------------------------------------------------- camera
     const mouse = this.input.consumeMouse();
     if (mouse.dx !== 0 || mouse.dy !== 0) this.rig.addMouse(mouse.dx, mouse.dy);
     const wheel = this.input.consumeWheel();
@@ -648,18 +600,13 @@ export class Game {
     this.player.setAnimInput({ steer: inp.steer, forward: inp.forward, back: inp.back, tuck: inp.tuck, brake: inp.brake, jump: inp.jump });
     this.player.update(this.dm.current, v, dt);
     const groundSpray = this.dm.current === 'ski' || this.dm.current === 'snowboard' || this.dm.current === 'sled';
-
     this.spray.update(v, groundSpray && inp.brake, dt, this.terrain);
     this.featureViews.update(time);
     this.updateWorldStreaming();
-
-    // Nettoyage de l'affichage d'une activite terminee.
     if (this.runner.run && this.runner.run.status !== 'running') {
       this.activityClearIn -= dt;
       if (this.activityClearIn <= 0) this.stopActivity();
     }
-
-    // ---------------------------------------------------------------- HUD
     this.hudTimer += dt;
     if (this.hudTimer >= 0.08) {
       this.hudTimer = 0;
@@ -683,10 +630,10 @@ export class Game {
         checkpointName: this.checkpoint?.name ?? null,
       });
       this.updateDisciplineHud();
+      updateAtmosphereUi(this);
       this.updateActivityHud();
       updateTrailHud(this);
       this.updateDestBanner(dt);
-      // Mini-carte optionnelle.
       this.minimap.setVisible(this.settings.data.minimap);
       if (this.settings.data.minimap) {
         this.minimap.update({ x: v.pos.x, z: v.pos.z, yaw: v.yaw }, this.guide ? { x: this.guide.dest.x, z: this.guide.dest.z } : null);
@@ -699,21 +646,14 @@ export class Game {
         massif: this.hf.massifNameAt(v.pos.x, v.pos.z),
       });
     }
-    // Bandeau d'arrivee : decompte a chaque image.
     if (this.destBannerT > 0) {
       this.destBannerT -= dt;
       if (this.destBannerT <= 0) this.hud.setDest(null);
     }
   }
-
-  // ------------------------------------------------------------------ remontees / carte (voir GameActions)
-
   updateDisciplineHud(): void { updateDisciplineHud(this); }
   updateActivityHud(): void { updateActivityHud(this); }
   updateTrailHud(): void { updateTrailHud(this); }
-
-  // --------------------------------------------------------------- disciplines
-
   trySwitch(to: DisciplineId): void {
     if (this.phase !== 'playing') return;
     if (this.liftSys.ride()) {
@@ -737,7 +677,6 @@ export class Game {
       this.hud.toast(`${DISCIPLINE_META[to].name}…`, 1100);
     }
   }
-
   handleEquip(itemId: string): void {
     const item = itemById(itemId);
     if (!this.equip.isOwned(itemId)) {
@@ -755,7 +694,6 @@ export class Game {
     }
     this.refreshMenu();
   }
-
   /** Achat / equipement d'un element d'apparence (onglet Tenues). */
   handleLook(id: string): void {
     const it = lookItem(id);
@@ -776,7 +714,6 @@ export class Game {
     this.refreshMenu();
     this.syncLookPreview();
   }
-
   /** Met a jour l'apercu 3D du menu (tenue equipee, discipline affichee). */
   syncLookPreview(): void {
     this.lookPreview.setLook(resolveLook(this.progress.lookEquipped()));
@@ -784,7 +721,6 @@ export class Game {
     this.lookPreview.setEquipment(this.equip);
     this.lookPreview.render(0.016);
   }
-
   /**
    * Obstacle pour la camera : terrain, batiments, pylones, gares amont, arbres,
    * rochers et panneaux de piste. Chaque volume est elargi d'environ 1 m : un
@@ -795,7 +731,6 @@ export class Game {
   camBlocked(x: number, y: number, z: number): boolean {
     return camBlockedAt(this, x, y, z);
   }
-
   /** Suivi de progression : sauts, distance parcourue, pistes decouvertes. */
   private trackRun(v: RigState, dt: number): void {
     if (v.jumps < this.lastJumps) this.lastJumps = v.jumps;
@@ -818,7 +753,6 @@ export class Game {
         trackMetric(this, 'distance', n);
       }
     }
-    // Trace GPS : un point tous les 25 m environ (5000 points max).
     const lastPt = this.gpsTrace[this.gpsTrace.length - 1];
     if (!lastPt || Math.hypot(v.pos.x - lastPt.x, v.pos.z - lastPt.z) >= 25) {
       this.gpsTrace.push({ x: v.pos.x, z: v.pos.z });
@@ -842,9 +776,6 @@ export class Game {
       trackMetric(this, 'trails', 1);
     }
   }
-
-  // ------------------------------------------------- commandes / manette
-
   handleActionKey(id: ActionId, slot: number, code: string): void {
     const res = this.settings.setActionKey(id, slot, code);
     if (!res.ok) this.hud.toast(res.reason ?? 'Touche refusée', 3000);
@@ -852,13 +783,11 @@ export class Game {
     this.input.flush();
     this.refreshMenu();
   }
-
   handleLayout(l: KeyboardLayout): void {
     this.settings.setLayout(l);
     this.hud.toast(`Profil clavier : ${l.toUpperCase()} — libellés des touches mis à jour`, 2200);
     this.refreshMenu();
   }
-
   handlePadKey(id: ActionId, slot: number, button: number): void {
     const res = this.settings.setPadKey(id, slot, button);
     if (!res.ok) this.hud.toast(res.reason ?? 'Bouton refusé', 3000);
@@ -866,7 +795,6 @@ export class Game {
     this.input.flush();
     this.refreshMenu();
   }
-
   /** Texte d'etat de la manette pour le menu. */
   padStatusText(): string {
     if (!this.settings.data.gamepad.enabled) return 'Manette désactivée';
@@ -875,48 +803,35 @@ export class Game {
     const n = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function' ? Array.from(navigator.getGamepads()).filter(Boolean).length : 0;
     return n > 0 ? `${n} manette(s) détectée(s) — appuyez sur un bouton pour l’activer` : 'Aucune manette détectée (branchez-la puis appuyez sur un bouton)';
   }
-
-  // ------------------------------------------------------------------ GPS
-
   /** Active le guidage vers une destination (ou l'arrete si elle est deja guidee). */
   toggleGuide(dest: MapDest, closeMenuAfter = false): void {
     toggleGuideFlow(this, dest, closeMenuAfter);
   }
-
   /** Active le guidage vers une destination par son id. */
   guideTo(destId: string, closeMenuAfter = false): void {
     guideToFlow(this, destId, closeMenuAfter);
   }
-
   stopGuide(silent = false): void {
     stopGuideFlow(this, silent);
   }
-
   /** Mise a jour du GPS (HUD, fleche de bord, reperes au sol). */
   updateGps(v: RigState, _dt: number, time: number): void {
     updateGpsFlow(this, v, time);
   }
-
-  // ------------------------------------------------------------- sauvegarde
-
   /** Dernier export (nom du fichier, contenu JSON) — utilise par les tests et l'interface. */
   lastExport: { name: string; text: string } | null = null;
-
   exportSave(): void {
     saveExport(this);
   }
-
   importSave(text: string): void {
     saveImport(this, text);
   }
-
   handleProfileCreate(name: string): void {
     void this.save.createProfile(name).then((p) => {
       this.menu.setSaveNote(`Profil créé : « ${p.name} ». Cliquez sur « Charger » pour l’utiliser (la page se recharge).`);
       this.refreshMenu();
     });
   }
-
   handleProfileSwitch(id: string): void {
     const p = this.save.profiles().find((x) => x.id === id);
     if (!p) return;
@@ -932,7 +847,6 @@ export class Game {
         }
       });
   }
-
   handleProfileDelete(id: string): void {
     const p = this.save.profiles().find((x) => x.id === id);
     if (!p) return;
@@ -946,7 +860,6 @@ export class Game {
       this.refreshMenu();
     });
   }
-
   /** Applique les stats et couleurs des equipements a toutes les disciplines. */
   applyEquipment(): void {
     for (const d of DISCIPLINE_IDS) {
@@ -954,10 +867,7 @@ export class Game {
       this.player.setPalette(d, this.equip.equippedItem(d).palette);
     }
   }
-
   refreshMenu(): void { refreshMenu(this); }
-
-  // ------------------------------------------------- actions (voir UiFlow)
   placeAt(id: DisciplineId, x: number, z: number, yaw: number, speed = 0): void { placeAt(this, id, x, z, yaw, speed); }
   startGame(): void { startGame(this); }
   requestLock(): void { requestLock(this); }
@@ -969,9 +879,6 @@ export class Game {
   useCheckpoint(): void { useCheckpoint(this); }
   restart(): void { restart(this); }
   openTrail(trailId: string, go: boolean): void { openTrail(this, trailId, go); }
-
-  // ------------------------------------------- delegations (voir GameActions, Presentation, ActivityFlow, DebugSnapshot)
-
   updateDestBanner(dt: number): void { updateDestBanner(dt, this); }
   embarkLift(lift: LiftDef, side: 'bottom' | 'top'): void { embarkLift(lift, side, this); }
   stepLiftRide(ride: NonNullable<ReturnType<LiftSystem['ride']>>, dt: number, time: number): void { stepLiftRide(ride, dt, time, this); }
@@ -988,4 +895,3 @@ export class Game {
   stopActivity(): void { stopActivity(this); }
   debug(): Record<string, unknown> { return debugSnapshot(this); }
 }
-
