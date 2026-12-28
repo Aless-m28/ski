@@ -1,5 +1,7 @@
 import './style.css';
 import './lot2.css';
+import './map.css';
+import './lot3.css';
 import { Game } from './game/Game';
 import { GameUI } from './ui/ui';
 
@@ -30,6 +32,8 @@ const ui = new GameUI({
   onToggleSetting: (key) => game?.toggleSetting(key),
   onBuyUnlock: (id) => game?.buyUnlock(id),
   onResetSave: () => game?.resetSave(),
+  onStartActivity: (id) => game?.startActivity(id),
+  onSettingVolume: (key, value) => game?.setSettingVolume(key, value),
 });
 
 game = new Game(ui);

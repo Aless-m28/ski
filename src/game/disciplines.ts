@@ -1,6 +1,16 @@
-/** Disciplines jouables : ski alpin (référence), snowboard et luge. */
-export type DisciplineId = 'alpine' | 'snowboard' | 'sled';
-export type EquipmentKind = 'skis' | 'snowboard' | 'sled';
+/** Disciplines jouables : ski, snowboard, luge + sports aériens, véhicules, glace et montagne. */
+export type DisciplineId =
+  | 'alpine'
+  | 'snowboard'
+  | 'sled'
+  | 'wingsuit'
+  | 'paraglider'
+  | 'snowmobile'
+  | 'mountainbike'
+  | 'iceskate'
+  | 'alpinism';
+
+export type EquipmentKind = 'skis' | 'snowboard' | 'sled' | 'wingsuit' | 'paraglider' | 'snowmobile' | 'bike' | 'skates' | 'climbing';
 
 export interface DisciplinePhysics {
   turnMul: number;
@@ -25,6 +35,8 @@ export interface DisciplineSpec {
   color: string;
   equipment: EquipmentKind;
   description: string;
+  /** Zone dédiée nécessaire (null = praticable sur tout le domaine enneigé). */
+  zoneId: string | null;
   physics: DisciplinePhysics;
 }
 
@@ -43,6 +55,22 @@ const ALPINE: DisciplinePhysics = {
   canTrick: true,
 };
 
+/** Physique « au sol » commune par défaut pour les modes spéciaux (leur vraie physique est dans sports.ts). */
+const SPECIAL_BASE: DisciplinePhysics = {
+  turnMul: 1,
+  gripMul: 1,
+  brakeMul: 1,
+  dragMul: 1,
+  offTrailDragMul: 1,
+  rollFrictionMul: 1,
+  jumpMul: 1,
+  airSteerMul: 1,
+  maxSpeedMul: 1,
+  slipThreshold: 1.2,
+  canJump: false,
+  canTrick: false,
+};
+
 export const DISCIPLINES: Record<DisciplineId, DisciplineSpec> = {
   alpine: {
     id: 'alpine',
@@ -52,6 +80,7 @@ export const DISCIPLINES: Record<DisciplineId, DisciplineSpec> = {
     color: '#ff6b2c',
     equipment: 'skis',
     description: 'Deux skis, bâtons, carres mordantes : la référence ALPINE.',
+    zoneId: null,
     physics: ALPINE,
   },
   snowboard: {
@@ -62,6 +91,7 @@ export const DISCIPLINES: Record<DisciplineId, DisciplineSpec> = {
     color: '#38bdf8',
     equipment: 'snowboard',
     description: 'Une planche, pas de bâtons : virages plus amples, meilleur flottement en poudreuse.',
+    zoneId: null,
     physics: {
       turnMul: 0.92,
       gripMul: 1.14,
@@ -85,6 +115,7 @@ export const DISCIPLINES: Record<DisciplineId, DisciplineSpec> = {
     color: '#fbbf24',
     equipment: 'sled',
     description: 'Assis sur la luge : très rapide en ligne droite, frein puissant, virages glissés et petit saut.',
+    zoneId: null,
     physics: {
       turnMul: 0.78,
       gripMul: 0.74,
@@ -100,9 +131,95 @@ export const DISCIPLINES: Record<DisciplineId, DisciplineSpec> = {
       canTrick: false,
     },
   },
+  wingsuit: {
+    id: 'wingsuit',
+    label: 'Wingsuit',
+    short: 'WINGSUIT',
+    icon: '🪂',
+    color: '#f97316',
+    equipment: 'wingsuit',
+    description: 'Combinaison ailée : plonge pour accélérer, tire pour freiner, atterris dans la zone balisée.',
+    zoneId: 'wingsuit-falaise',
+    physics: { ...SPECIAL_BASE },
+  },
+  paraglider: {
+    id: 'paraglider',
+    label: 'Parapente',
+    short: 'PARAPENTE',
+    icon: '🪂',
+    color: '#38bdf8',
+    equipment: 'paraglider',
+    description: 'Voile et sellette : glisse lente, prends les thermiques et pose-toi en douceur sur la cible.',
+    zoneId: 'parapente-belvedere',
+    physics: { ...SPECIAL_BASE },
+  },
+  snowmobile: {
+    id: 'snowmobile',
+    label: 'Motoneige',
+    short: 'MOTONEIGE',
+    icon: '🏍',
+    color: '#a78bfa',
+    equipment: 'snowmobile',
+    description: 'Motoneige chenillée : accélération franche, gros frein, braquage large sur la neige.',
+    zoneId: 'circuit-snowmobile',
+    physics: { ...SPECIAL_BASE },
+  },
+  mountainbike: {
+    id: 'mountainbike',
+    label: 'VTT',
+    short: 'VTT',
+    icon: '🚵',
+    color: '#22c55e',
+    equipment: 'bike',
+    description: 'Vélo tout-terrain : pédalage, freins mordants, suspensions et trajectoires précises en forêt.',
+    zoneId: 'vtt-sentier',
+    physics: { ...SPECIAL_BASE },
+  },
+  iceskate: {
+    id: 'iceskate',
+    label: 'Patinage sur glace',
+    short: 'PATIN',
+    icon: '⛸',
+    color: '#67e8f9',
+    equipment: 'skates',
+    description: 'Lames sur le lac gelé : longues glissades, virages sur l’arête et arrêts hockey.',
+    zoneId: 'lac-glace',
+    physics: { ...SPECIAL_BASE },
+  },
+  alpinism: {
+    id: 'alpinism',
+    label: 'Alpinisme / escalade',
+    short: 'ALPIN',
+    icon: '🧗',
+    color: '#fb7185',
+    equipment: 'climbing',
+    description: 'Piolet, baudrier et corde : grimpe les prises de la voie rocheuse jusqu’au sommet.',
+    zoneId: 'voie-cristaux',
+    physics: { ...SPECIAL_BASE },
+  },
 };
 
-export const DISCIPLINE_ORDER: readonly DisciplineId[] = ['alpine', 'snowboard', 'sled'];
+export const DISCIPLINE_ORDER: readonly DisciplineId[] = [
+  'alpine',
+  'snowboard',
+  'sled',
+  'wingsuit',
+  'paraglider',
+  'snowmobile',
+  'mountainbike',
+  'iceskate',
+  'alpinism',
+];
+
+/** Disciplines qui utilisent la physique de glisse neige (SkiPhysics). */
+export function isSnowDiscipline(id: DisciplineId): boolean {
+  return id === 'alpine' || id === 'snowboard' || id === 'sled';
+}
+
+/** Disciplines qui utilisent le simulateur spécial (sports.ts). */
+export function isSpecialDiscipline(id: DisciplineId): boolean {
+  return !isSnowDiscipline(id);
+}
 
 export function nextDiscipline(id: DisciplineId): DisciplineId {
   const i = DISCIPLINE_ORDER.indexOf(id);
@@ -114,5 +231,5 @@ export function getDiscipline(id: string): DisciplineSpec {
 }
 
 export function isDisciplineId(value: unknown): value is DisciplineId {
-  return value === 'alpine' || value === 'snowboard' || value === 'sled';
+  return typeof value === 'string' && (DISCIPLINE_ORDER as readonly string[]).includes(value);
 }

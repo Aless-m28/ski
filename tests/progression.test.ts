@@ -5,12 +5,14 @@ import {
   SAVE_KEY,
   UNLOCKS,
   Progression,
+  defaultSettings,
   levelFromXp,
   levelInfo,
   xpForLevel,
   type StorageLike,
 } from '../src/game/progression';
 import { getDomain } from '../src/game/domain';
+import { ACTIVITIES, ACTIVITY_BY_ID, ZONES, localLeaderboard, medalFor, seriesDone } from '../src/game/activities';
 
 class MemoryStorage implements StorageLike {
   readonly map = new Map<string, string>();
@@ -49,7 +51,11 @@ describe('Progression et sauvegarde', () => {
     expect(progress.data.xp).toBe(0);
     expect(progress.data.credits).toBe(0);
     expect(progress.level).toBe(1);
-    expect(progress.data.settings).toEqual({ quality: 'auto', sensitivity: 1, joystickRight: false, cameraShake: true, showHints: true });
+    expect(progress.data.settings).toEqual(defaultSettings());
+    expect(progress.data.settings.audioMaster).toBeGreaterThan(0);
+    expect(progress.data.settings.musicVolume).toBeGreaterThan(0);
+    expect(progress.data.settings.ambienceVolume).toBeGreaterThan(0);
+    expect(progress.data.settings.sfxVolume).toBeGreaterThan(0);
 
     progress.addXp(120);
     progress.addCredits(85);
@@ -276,5 +282,128 @@ describe('Progression et sauvegarde', () => {
       expect(u.cost).toBeGreaterThan(100);
       expect(u.minLevel).toBeGreaterThanOrEqual(2);
     }
+  });
+
+  it('enregistre activités, médailles, séries, zones et récompenses de collection', () => {
+    const { progress, storage } = fresh();
+    const slalom = ACTIVITY_BY_ID['alpine-slalom'];
+    expect(ACTIVITIES.length).toBe(21);
+    expect(ZONES.length).toBe(7);
+    // Échec : rien n'est enregistré.
+    const fail = progress.completeActivity(slalom, { time: 20, score: 0, completed: false });
+    expect(fail.medal).toBeNull();
+    expect(progress.activityRecord('alpine-slalom')).toBeNull();
+    // Première réussite avec médaille d'argent (seuils 48/36/27).
+    const xp0 = progress.data.xp;
+    const r1 = progress.completeActivity(slalom, { time: 34, score: 0, completed: true });
+    expect(r1.medal).toBe('silver');
+    expect(r1.isRecord).toBe(true);
+    expect(r1.firstCompletion).toBe(true);
+    expect(r1.xpGained).toBeGreaterThan(0);
+    expect(progress.data.xp).toBe(xp0 + r1.xpGained);
+    expect(progress.activityRecord('alpine-slalom')?.medal).toBe('silver');
+    expect(progress.data.seriesDone).toContain('alpine-serie-1');
+    expect(progress.data.seriesDone).toContain('alpine-serie-2');
+    expect(r1.seriesCompleted.map((s) => s.id)).toEqual(['alpine-serie-1', 'alpine-serie-2']);
+    // Rejouer moins bien ne remplace pas le record.
+    const r2 = progress.completeActivity(slalom, { time: 44, score: 0, completed: true });
+    expect(r2.isRecord).toBe(false);
+    expect(r2.medal).toBe('bronze');
+    expect(progress.activityRecord('alpine-slalom')?.time).toBeCloseTo(34, 1);
+    // Faire mieux : médaille d'or et nouveau record.
+    const r3 = progress.completeActivity(slalom, { time: 25, score: 0, completed: true });
+    expect(r3.medal).toBe('gold');
+    expect(r3.isRecord).toBe(true);
+    expect(r3.newMedal).toBe(true);
+    expect(progress.data.seriesDone).toContain('alpine-serie-3');
+    expect(progress.medalCount()).toBe(1);
+
+    // Activité de score (précision d'atterrissage).
+    const landing = ACTIVITY_BY_ID['wingsuit-landing'];
+    const rl = progress.completeActivity(landing, { time: 80, score: 0.92, completed: true });
+    expect(rl.medal).toBe('gold');
+    expect(progress.activityRecord('wingsuit-landing')?.score).toBeCloseTo(0.92, 3);
+
+    // Zone découverte.
+    const zone = progress.discoverZone('lac-glace');
+    expect(zone.xpGained).toBe(40);
+    expect(progress.data.collection.zones).toEqual(['lac-glace']);
+    expect(progress.discoverZone('lac-glace').xpGained).toBe(0);
+
+    // Jalons de collection.
+    const ms = progress.checkCollectionRewards({ trails: 25, lifts: 0, summits: 0, stations: 0, zones: 1, medals: 2 });
+    expect(ms.milestones.map((m) => m.id)).toEqual(['trails-25']);
+    expect(progress.data.collectionRewards).toContain('trails-25');
+    expect(progress.checkCollectionRewards({ trails: 25, lifts: 0, summits: 0, stations: 0, zones: 1, medals: 2 }).milestones.length).toBe(0);
+
+    // Persistance après rechargement.
+    const reloaded = new Progression(storage);
+    expect(reloaded.activityRecord('alpine-slalom')?.medal).toBe('gold');
+    expect(reloaded.data.seriesDone).toContain('alpine-serie-3');
+    expect(reloaded.data.collection.zones).toContain('lac-glace');
+    expect(reloaded.data.collectionRewards).toContain('trails-25');
+  });
+
+  it('passe à la sauvegarde enrichie sans casser les anciennes données ni les volumes', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        v: 2,
+        xp: 500,
+        credits: 200,
+        collection: { trails: ['combe-du-chamois'], lifts: [], summits: [], stations: [] },
+        records: {},
+        challenges: {},
+        settings: { quality: 'low', sensitivity: 1.1, joystickRight: true, cameraShake: false, showHints: true },
+      }),
+    );
+    const p = new Progression(storage);
+    expect(p.data.xp).toBe(500);
+    expect(p.data.collection.trails).toEqual(['combe-du-chamois']);
+    expect(p.data.collection.zones).toEqual([]);
+    expect(p.data.settings.quality).toBe('low');
+    expect(p.data.settings.audioMaster).toBeCloseTo(0.8, 5);
+    p.updateSettings({ audioMaster: 2, musicVolume: -1, ambienceVolume: 0.3, sfxVolume: 0.4 });
+    expect(p.data.settings.audioMaster).toBe(1);
+    expect(p.data.settings.musicVolume).toBe(0);
+    expect(p.data.settings.ambienceVolume).toBeCloseTo(0.3, 5);
+    const reloaded = new Progression(storage);
+    expect(reloaded.data.settings.sfxVolume).toBeCloseTo(0.4, 5);
+  });
+
+  it('cohérence des seuils de médailles, séries et classements locaux', () => {
+    for (const def of ACTIVITIES) {
+      expect(def.rewardXp).toBeGreaterThan(0);
+      expect(def.timeLimit).toBeGreaterThanOrEqual(0);
+      const t = def.thresholds;
+      if (def.lowerIsBetter) {
+        expect(t.gold).toBeLessThan(t.silver);
+        expect(t.silver).toBeLessThan(t.bronze);
+      } else {
+        expect(t.gold).toBeGreaterThan(t.silver);
+        expect(t.silver).toBeGreaterThan(t.bronze);
+      }
+      expect(medalFor(def, { time: t.bronze, score: t.bronze, completed: false })).toBeNull();
+      expect(medalFor(def, { time: t.silver, score: t.silver, completed: true })).toBe('silver');
+      const worse = def.lowerIsBetter ? t.bronze + 0.01 : t.bronze - 0.01;
+      expect(medalFor(def, { time: worse, score: worse, completed: true })).toBeNull();
+      expect(medalFor(def, { time: t.gold, score: t.gold, completed: true })).toBe('gold');
+      const lb = localLeaderboard(def, { time: t.gold, score: t.gold, completed: true });
+      expect(lb.entries.filter((e) => e.isPlayer)).toHaveLength(1);
+      expect(lb.rank).toBeGreaterThanOrEqual(1);
+      expect(lb.rank).toBeLessThanOrEqual(6);
+      for (let i = 1; i < lb.entries.length; i++) {
+        const ok = def.lowerIsBetter ? lb.entries[i - 1].value <= lb.entries[i].value : lb.entries[i - 1].value >= lb.entries[i].value;
+        expect(ok).toBe(true);
+      }
+      const lbNone = localLeaderboard(def, null);
+      expect(lbNone.rank).toBeNull();
+      expect(lbNone.entries).toHaveLength(5);
+    }
+    const stats = { completed: 1, total: 2, bestMedal: 'bronze' as const };
+    expect(seriesDone({ id: 's', discipline: 'alpine', tier: 1, title: '', description: '', need: 'complete-one', rewardXp: 0, rewardCredits: 0 }, stats)).toBe(true);
+    expect(seriesDone({ id: 's', discipline: 'alpine', tier: 2, title: '', description: '', need: 'silver-one', rewardXp: 0, rewardCredits: 0 }, stats)).toBe(false);
+    expect(seriesDone({ id: 's', discipline: 'alpine', tier: 3, title: '', description: '', need: 'complete-all', rewardXp: 0, rewardCredits: 0 }, { completed: 2, total: 2, bestMedal: 'bronze' })).toBe(true);
   });
 });

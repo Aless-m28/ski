@@ -4,6 +4,8 @@ import {
   DISCIPLINE_ORDER,
   getDiscipline,
   isDisciplineId,
+  isSnowDiscipline,
+  isSpecialDiscipline,
   nextDiscipline,
   type DisciplineId,
 } from '../src/game/disciplines';
@@ -65,16 +67,32 @@ function brakeResult(disc: DisciplineId): number {
 }
 
 describe('Disciplines', () => {
-  it('propose ski alpin, snowboard et luge avec équipement et physique propres', () => {
-    expect(DISCIPLINE_ORDER).toEqual(['alpine', 'snowboard', 'sled']);
+  it('propose 9 disciplines avec équipement et physique propres', () => {
+    expect(DISCIPLINE_ORDER).toEqual(['alpine', 'snowboard', 'sled', 'wingsuit', 'paraglider', 'snowmobile', 'mountainbike', 'iceskate', 'alpinism']);
     expect(nextDiscipline('alpine')).toBe('snowboard');
     expect(nextDiscipline('snowboard')).toBe('sled');
-    expect(nextDiscipline('sled')).toBe('alpine');
+    expect(nextDiscipline('sled')).toBe('wingsuit');
+    expect(nextDiscipline('alpinism')).toBe('alpine');
     expect(DISCIPLINES.alpine.equipment).toBe('skis');
     expect(DISCIPLINES.snowboard.equipment).toBe('snowboard');
     expect(DISCIPLINES.sled.equipment).toBe('sled');
-    expect(new Set(DISCIPLINE_ORDER.map((id) => DISCIPLINES[id].equipment)).size).toBe(3);
-    expect(new Set(DISCIPLINE_ORDER.map((id) => DISCIPLINES[id].label)).size).toBe(3);
+    expect(DISCIPLINES.wingsuit.equipment).toBe('wingsuit');
+    expect(DISCIPLINES.paraglider.equipment).toBe('paraglider');
+    expect(DISCIPLINES.snowmobile.equipment).toBe('snowmobile');
+    expect(DISCIPLINES.mountainbike.equipment).toBe('bike');
+    expect(DISCIPLINES.iceskate.equipment).toBe('skates');
+    expect(DISCIPLINES.alpinism.equipment).toBe('climbing');
+    expect(new Set(DISCIPLINE_ORDER.map((id) => DISCIPLINES[id].equipment)).size).toBe(9);
+    expect(new Set(DISCIPLINE_ORDER.map((id) => DISCIPLINES[id].label)).size).toBe(9);
+    // Les disciplines de neige restent libres, les 6 autres exigent leur zone.
+    expect(DISCIPLINE_ORDER.filter((id) => isSnowDiscipline(id))).toEqual(['alpine', 'snowboard', 'sled']);
+    expect(DISCIPLINE_ORDER.filter((id) => isSpecialDiscipline(id)).length).toBe(6);
+    for (const id of ['wingsuit', 'paraglider', 'snowmobile', 'mountainbike', 'iceskate', 'alpinism'] as DisciplineId[]) {
+      expect(DISCIPLINES[id].zoneId).toBeTruthy();
+      expect(isSpecialDiscipline(id)).toBe(true);
+    }
+    expect(DISCIPLINES.alpine.zoneId).toBeNull();
+    expect(DISCIPLINES.sled.zoneId).toBeNull();
     expect(isDisciplineId('alpine')).toBe(true);
     expect(isDisciplineId('monoski')).toBe(false);
     expect(getDiscipline('inconnue').id).toBe('alpine');
@@ -137,8 +155,8 @@ describe('Disciplines', () => {
     expect(sled).toBeLessThan(ski);
   });
 
-  it('reste stable sur les trois disciplines en virage et en saut', () => {
-    for (const disc of DISCIPLINE_ORDER) {
+  it('reste stable sur les trois disciplines de neige en virage et en saut', () => {
+    for (const disc of ['alpine', 'snowboard', 'sled'] as DisciplineId[]) {
       const physics = new SkiPhysics(planeWorld(0.3));
       physics.setDiscipline(disc);
       const state = createSkierState(physics.world);

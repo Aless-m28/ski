@@ -8,6 +8,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { clamp } from '../game/terrain';
 import type { SkierState } from '../game/physics';
 import type { EquipmentKind } from '../game/disciplines';
+import type { SpecialKind } from '../game/sports';
 import { makeCanvasTexture, roundRectPath } from './textures';
 
 export interface RigCosmetics {
@@ -29,6 +30,12 @@ function damp(current: number, target: number, rate: number, dt: number): number
 
 function rounded(w: number, h: number, d: number, r: number, mat: THREE.Material, seg = 3): THREE.Mesh {
   return new THREE.Mesh(new RoundedBoxGeometry(w, h, d, seg, Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001)), mat);
+}
+
+function box3(w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  return mesh;
 }
 
 function capsule(radius: number, length: number, mat: THREE.Material): THREE.Mesh {
@@ -95,13 +102,30 @@ export class SkierRig {
   private readonly pelvisMesh: THREE.Mesh;
   private readonly boardGroup = new THREE.Group();
   private readonly sledGroup = new THREE.Group();
+  private readonly wingsuitGroup = new THREE.Group();
+  private readonly paragliderGroup = new THREE.Group();
+  private readonly canopy = new THREE.Group();
+  private readonly snowmobileGroup = new THREE.Group();
+  private readonly bikeGroup = new THREE.Group();
+  private readonly skatesGroup = new THREE.Group();
+  private readonly climbGroup = new THREE.Group();
+  private readonly membraneL: THREE.Mesh;
+  private readonly membraneR: THREE.Mesh;
   private readonly matJacket: THREE.MeshStandardMaterial;
   private readonly matJacketDark: THREE.MeshStandardMaterial;
   private readonly matSki: THREE.MeshStandardMaterial;
   private readonly matSkiCream: THREE.MeshStandardMaterial;
   private readonly matBoard: THREE.MeshStandardMaterial;
   private readonly matSled: THREE.MeshStandardMaterial;
+  private readonly matMembrane: THREE.MeshStandardMaterial;
+  private readonly matCanopy: THREE.MeshStandardMaterial;
+  private readonly matGearAccent: THREE.MeshStandardMaterial;
+  private readonly matVehicle: THREE.MeshStandardMaterial;
+  private readonly matBike: THREE.MeshStandardMaterial;
+  private readonly matVinyl: THREE.MeshStandardMaterial;
   private equipment: EquipmentKind = 'skis';
+  private sportMode: SpecialKind | null = null;
+  private climbPhase = 0;
 
   // Lissage des poses.
   private crouch = 0.12;
@@ -437,6 +461,330 @@ export class SkierRig {
     this.sledGroup.visible = false;
     this.lean.add(this.sledGroup);
 
+    // ── Équipements du Lot 3 ─────────────────────────────────────────────────
+    const matGearDark = new THREE.MeshStandardMaterial({ color: '#1b2431', roughness: 0.55, metalness: 0.25 });
+    const matGearRubber = new THREE.MeshStandardMaterial({ color: '#10151d', roughness: 0.86, metalness: 0.04 });
+    const matGearMetal = new THREE.MeshStandardMaterial({ color: '#b6c3d4', roughness: 0.24, metalness: 0.82, envMapIntensity: 1.1 });
+    const matGearAccent = new THREE.MeshStandardMaterial({ color: '#ff6426', roughness: 0.42, metalness: 0.15, emissive: new THREE.Color('#ff6426'), emissiveIntensity: 0.22 });
+    this.matGearAccent = matGearAccent;
+    const matMembrane = new THREE.MeshStandardMaterial({
+      color: '#ff6a2a',
+      roughness: 0.62,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.94,
+      emissive: new THREE.Color('#ff5a1f'),
+      emissiveIntensity: 0.16,
+    });
+    this.matMembrane = matMembrane;
+    const matCanopy = new THREE.MeshStandardMaterial({ color: '#ff7a3d', roughness: 0.52, metalness: 0.03, emissive: new THREE.Color('#ff7a3d'), emissiveIntensity: 0.14 });
+    this.matCanopy = matCanopy;
+    const matCanopyAccent = new THREE.MeshStandardMaterial({ color: '#f5f1e7', roughness: 0.56, metalness: 0.02, emissive: new THREE.Color('#f5f1e7'), emissiveIntensity: 0.08 });
+    const matVehicle = new THREE.MeshStandardMaterial({ color: '#e2482f', roughness: 0.4, metalness: 0.28, envMapIntensity: 0.9 });
+    this.matVehicle = matVehicle;
+    const matBike = new THREE.MeshStandardMaterial({ color: '#16a7c9', roughness: 0.4, metalness: 0.32, envMapIntensity: 0.9 });
+    this.matBike = matBike;
+    const matVinyl = new THREE.MeshStandardMaterial({ color: '#ff6426', roughness: 0.7, metalness: 0.03 });
+    this.matVinyl = matVinyl;
+    const matSkateBlade = new THREE.MeshStandardMaterial({ color: '#d4e4f4', roughness: 0.16, metalness: 0.86, envMapIntensity: 1.3 });
+    const matRope = new THREE.MeshStandardMaterial({ color: '#f5d47a', roughness: 0.86, metalness: 0.02 });
+    const matGlass = new THREE.MeshStandardMaterial({ color: '#bfe9ff', roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.42, envMapIntensity: 1.4 });
+
+    const lineBetween = (parent: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, radius: number, mat: THREE.Material): THREE.Mesh => {
+      const len = a.distanceTo(b);
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 1, 5), mat);
+      mesh.scale.y = Math.max(0.01, len);
+      placeBetween(mesh, a, b);
+      parent.add(mesh);
+      return mesh;
+    };
+
+    // Wingsuit : membranes dynamiques entre bras et jambes.
+    const makeMembrane = (): THREE.Mesh => {
+      const geo = new THREE.BufferGeometry();
+      const attr = new THREE.BufferAttribute(new Float32Array(12), 3);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('position', attr);
+      geo.setIndex([0, 1, 2, 0, 2, 3]);
+      const mesh = new THREE.Mesh(geo, matMembrane);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.castShadow = false;
+      return mesh;
+    };
+    this.membraneL = makeMembrane();
+    this.membraneR = makeMembrane();
+    this.wingsuitGroup.add(this.membraneL, this.membraneR);
+    const wingFin = rounded(0.06, 0.3, 0.42, 0.025, matGearAccent, 1);
+    wingFin.position.set(0, 0.28, -0.13);
+    this.wingsuitGroup.add(wingFin);
+    this.wingsuitGroup.visible = false;
+    this.lean.add(this.wingsuitGroup);
+
+    // Parapente : voile cintrée, suspentes et sellette.
+    {
+      const R = 5.7;
+      const cells = 9;
+      const chord = 2.25;
+      this.canopy.position.set(0, 0, -0.15);
+      for (let i = 0; i < cells; i++) {
+        const a = -0.9 + (i / (cells - 1)) * 1.8;
+        const cell = rounded(0.74, 0.15, chord - Math.abs(a) * 0.35, 0.07, i % 2 === 0 ? matCanopy : matCanopyAccent, 2);
+        cell.position.set(Math.sin(a) * R, Math.cos(a) * R - R, 0);
+        cell.rotation.z = -a;
+        cell.castShadow = false;
+        this.canopy.add(cell);
+      }
+      for (const side of [-1, 1] as const) {
+        const tip = rounded(0.34, 0.34, chord * 0.62, 0.14, matCanopy, 2);
+        tip.position.set(side * 4.62, -1.25, 0);
+        tip.rotation.z = side * 1.12;
+        tip.castShadow = false;
+        this.canopy.add(tip);
+      }
+      this.paragliderGroup.add(this.canopy);
+      const anchor = new THREE.Vector3(0, -3.46, 0.06);
+      const attach: Array<[number, number, number]> = [
+        [-3.9, -0.95, 0.95],
+        [-2.2, -0.36, 1.05],
+        [0, -0.05, 1.1],
+        [2.2, -0.36, 1.05],
+        [3.9, -0.95, 0.95],
+        [-3.9, -0.95, -0.95],
+        [-2.2, -0.36, -1.05],
+        [0, -0.05, -1.1],
+        [2.2, -0.36, -1.05],
+        [3.9, -0.95, -0.95],
+      ];
+      for (const [x, y, z] of attach) {
+        const line = lineBetween(this.paragliderGroup, anchor, new THREE.Vector3(x, y, z), 0.022, matGearDark);
+        line.castShadow = false;
+      }
+      const seat = rounded(0.52, 0.1, 0.42, 0.045, matGearDark, 2);
+      seat.position.copy(anchor).add(new THREE.Vector3(0, -0.08, 0.02));
+      this.paragliderGroup.add(seat);
+      for (const side of [-1, 1] as const) {
+        lineBetween(this.paragliderGroup, anchor.clone().add(new THREE.Vector3(side * 0.16, 0, 0)), new THREE.Vector3(side * 0.42, anchor.y + 0.34, 0.2), 0.02, matGearAccent).castShadow = false;
+      }
+      this.paragliderGroup.position.set(0, 5.05, 0);
+      this.paragliderGroup.visible = false;
+      this.root.add(this.paragliderGroup);
+    }
+
+    // Motoneige : chenille, tunnel, capot, guidon et deux skis.
+    {
+      const g = this.snowmobileGroup;
+      const track = rounded(0.62, 0.34, 1.66, 0.14, matGearRubber, 2);
+      track.position.set(0, 0.22, -0.82);
+      g.add(track);
+      for (const z of [-0.2, -0.82, -1.45]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.68, 10), matGearMetal);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(0, 0.24, z);
+        g.add(wheel);
+      }
+      const tunnel = rounded(0.8, 0.16, 2.05, 0.07, matGearDark, 2);
+      tunnel.position.set(0, 0.6, -0.42);
+      g.add(tunnel);
+      const seat = rounded(0.6, 0.22, 1.05, 0.1, matGearRubber, 2);
+      seat.position.set(0, 0.8, -0.36);
+      g.add(seat);
+      const seatStripe = rounded(0.62, 0.04, 0.95, 0.018, matGearAccent, 1);
+      seatStripe.position.set(0, 0.915, -0.36);
+      g.add(seatStripe);
+      const cowl = rounded(0.88, 0.5, 1.12, 0.2, matVehicle, 3);
+      cowl.position.set(0, 0.66, 0.68);
+      g.add(cowl);
+      const nose = rounded(0.8, 0.3, 0.62, 0.14, matVehicle, 2);
+      nose.position.set(0, 0.5, 1.12);
+      nose.rotation.x = 0.16;
+      g.add(nose);
+      const stripe = rounded(0.9, 0.07, 1.02, 0.03, matGearAccent, 1);
+      stripe.position.set(0, 0.82, 0.62);
+      stripe.rotation.x = -0.18;
+      g.add(stripe);
+      const windshield = rounded(0.7, 0.46, 0.05, 0.05, matGlass, 1);
+      windshield.position.set(0, 1.06, 0.68);
+      windshield.rotation.x = -0.42;
+      g.add(windshield);
+      const headlightMat = new THREE.MeshStandardMaterial({ color: '#fff3c4', emissive: new THREE.Color('#ffe08a'), emissiveIntensity: 1.4, roughness: 0.3 });
+      const headlight = rounded(0.32, 0.14, 0.08, 0.05, headlightMat, 1);
+      headlight.position.set(0, 0.64, 1.3);
+      g.add(headlight);
+      const column = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.48, 7), matGearDark);
+      column.position.set(0, 0.95, 0.42);
+      column.rotation.x = 0.32;
+      g.add(column);
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.92, 7), matGearDark);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(0, 1.15, 0.42);
+      g.add(bar);
+      for (const side of [-1, 1] as const) {
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.17, 7), matGearRubber);
+        grip.rotation.z = Math.PI / 2;
+        grip.position.set(side * 0.4, 1.15, 0.42);
+        g.add(grip);
+      }
+      for (const side of [-1, 1] as const) {
+        const ski = rounded(0.22, 0.075, 1.2, 0.035, matGearDark, 2);
+        ski.position.set(side * 0.56, 0.085, 0.92);
+        g.add(ski);
+        const tip = rounded(0.22, 0.075, 0.34, 0.035, matGearAccent, 2);
+        tip.position.set(side * 0.56, 0.16, 1.52);
+        tip.rotation.x = -0.5;
+        g.add(tip);
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.6, 6), matGearMetal);
+        strut.position.set(side * 0.43, 0.36, 0.88);
+        strut.rotation.z = side * 0.34;
+        g.add(strut);
+        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.5, 6), matGearDark);
+        arm.position.set(side * 0.34, 0.5, 0.86);
+        arm.rotation.x = 0.5;
+        g.add(arm);
+      }
+      const whip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 2.1, 5), matGearDark);
+      whip.position.set(-0.36, 1.45, -1.32);
+      whip.rotation.x = -0.12;
+      g.add(whip);
+      const flagGeo = new THREE.BufferGeometry();
+      flagGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.5, -0.12, 0, 0.42, -0.4, 0, 0, -0.28, 0], 3));
+      flagGeo.setIndex([0, 1, 2, 0, 2, 3]);
+      flagGeo.computeVertexNormals();
+      const flagMat = new THREE.MeshStandardMaterial({ color: '#ff7a3d', roughness: 0.6, side: THREE.DoubleSide, emissive: new THREE.Color('#ff7a3d'), emissiveIntensity: 0.2 });
+      const flag = new THREE.Mesh(flagGeo, flagMat);
+      flag.position.set(-0.36, 2.42, -1.45);
+      g.add(flag);
+      this.snowmobileGroup.visible = false;
+      this.lean.add(g);
+    }
+
+    // VTT : cadre, roues, fourche, guidon et selle.
+    {
+      const g = this.bikeGroup;
+      const bb = new THREE.Vector3(0, 0.38, -0.05);
+      const seatTop = new THREE.Vector3(0, 0.92, -0.28);
+      const headTop = new THREE.Vector3(0, 0.99, 0.46);
+      const headBot = new THREE.Vector3(0, 0.85, 0.5);
+      const rearAxle = new THREE.Vector3(0, 0.36, -0.58);
+      const frontAxle = new THREE.Vector3(0, 0.36, 0.58);
+      lineBetween(g, bb, seatTop, 0.03, matBike);
+      lineBetween(g, seatTop, headTop, 0.03, matBike);
+      lineBetween(g, headTop, bb, 0.032, matBike);
+      lineBetween(g, headBot, bb, 0.026, matBike);
+      lineBetween(g, seatTop, rearAxle, 0.024, matBike);
+      lineBetween(g, bb, rearAxle, 0.026, matBike);
+      lineBetween(g, headTop, frontAxle, 0.03, matGearDark);
+      lineBetween(g, new THREE.Vector3(0, 1.0, -0.3), new THREE.Vector3(0, 1.1, 0.47), 0.026, matGearDark);
+      const saddle = rounded(0.17, 0.07, 0.34, 0.032, matGearRubber, 2);
+      saddle.position.set(0, 1.02, -0.32);
+      g.add(saddle);
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.7, 7), matGearDark);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(0, 1.12, 0.48);
+      g.add(bar);
+      for (const side of [-1, 1] as const) {
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.15, 6), matGearRubber);
+        grip.rotation.z = Math.PI / 2;
+        grip.position.set(side * 0.3, 1.12, 0.48);
+        g.add(grip);
+      }
+      for (const axle of [rearAxle, frontAxle]) {
+        const tire = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.055, 6, 20), matGearRubber);
+        tire.rotation.y = Math.PI / 2;
+        tire.position.set(0, axle.y, axle.z);
+        g.add(tire);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.024, 5, 18), matGearMetal);
+        rim.rotation.y = Math.PI / 2;
+        rim.position.set(0, axle.y, axle.z);
+        g.add(rim);
+        for (let k = 0; k < 4; k++) {
+          const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.54, 4), matGearMetal);
+          spoke.rotation.x = (k / 4) * Math.PI;
+          spoke.position.set(0, axle.y, axle.z);
+          g.add(spoke);
+        }
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.12, 8), matGearMetal);
+        hub.rotation.z = Math.PI / 2;
+        hub.position.set(0, axle.y, axle.z);
+        g.add(hub);
+      }
+      const crank = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.04, 12), matGearMetal);
+      crank.rotation.z = Math.PI / 2;
+      crank.position.set(0.09, 0.38, -0.05);
+      g.add(crank);
+      for (const side of [-1, 1] as const) {
+        const pedal = rounded(0.13, 0.04, 0.22, 0.018, matGearDark, 1);
+        pedal.position.set(side * 0.16, 0.44 + side * 0.09, -0.05 + side * 0.12);
+        g.add(pedal);
+      }
+      this.bikeGroup.visible = false;
+      this.lean.add(g);
+    }
+
+    // Patins à glace : bottines et lames.
+    {
+      const g = this.skatesGroup;
+      for (const side of [-1, 1] as const) {
+        const boot = rounded(0.145, 0.23, 0.35, 0.06, matGearDark, 3);
+        boot.position.set(side * 0.165, 0.2, 0.02);
+        g.add(boot);
+        const cuff = rounded(0.135, 0.2, 0.17, 0.05, matGearDark, 2);
+        cuff.position.set(side * 0.165, 0.37, -0.035);
+        g.add(cuff);
+        const stripe = rounded(0.15, 0.05, 0.24, 0.02, matGearAccent, 1);
+        stripe.position.set(side * 0.165, 0.2, 0.05);
+        g.add(stripe);
+        g.add(box3(0.024, 0.075, 0.44, matSkateBlade, side * 0.165, 0.045, 0.03));
+        for (const zz of [-0.11, 0.14]) {
+          g.add(box3(0.036, 0.1, 0.06, matGearMetal, side * 0.165, 0.115, zz));
+        }
+      }
+      this.skatesGroup.visible = false;
+      this.lean.add(g);
+    }
+
+    // Alpinisme : sac, piolet, corde et baudrier (accrochés au torse).
+    {
+      const g = this.climbGroup;
+      const bigPack = rounded(0.34, 0.46, 0.21, 0.08, matVinyl, 3);
+      bigPack.position.set(0, 0.32, -0.29);
+      g.add(bigPack);
+      const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.4, 10), matGearRubber);
+      roll.rotation.z = Math.PI / 2;
+      roll.position.set(0, 0.58, -0.29);
+      g.add(roll);
+      const axeShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.68, 7), matGearDark);
+      axeShaft.position.set(-0.22, 0.34, -0.3);
+      axeShaft.rotation.z = 0.5;
+      g.add(axeShaft);
+      const axeHead = rounded(0.34, 0.06, 0.05, 0.02, matGearMetal, 1);
+      axeHead.position.set(-0.37, 0.65, -0.3);
+      axeHead.rotation.z = 0.35;
+      g.add(axeHead);
+      const axePick = rounded(0.1, 0.05, 0.05, 0.02, matGearMetal, 1);
+      axePick.position.set(-0.49, 0.57, -0.3);
+      axePick.rotation.z = 1.0;
+      g.add(axePick);
+      const rope = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.034, 6, 16), matRope);
+      rope.position.set(0.25, 0.16, -0.02);
+      rope.rotation.y = 0.5;
+      g.add(rope);
+      for (const x of [-0.12, 0.12]) {
+        const strap = rounded(0.045, 0.44, 0.03, 0.012, matGearAccent, 1);
+        strap.position.set(x, 0.3, 0.172);
+        g.add(strap);
+      }
+      const belt = rounded(0.38, 0.065, 0.34, 0.03, matGearAccent, 2);
+      belt.position.set(0, 0.03, 0);
+      g.add(belt);
+      const carabiner = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.02, 5, 12), matGearMetal);
+      carabiner.position.set(0.21, 0.0, 0.12);
+      g.add(carabiner);
+      g.visible = false;
+      this.torso.add(g);
+    }
+
     // Ombres.
     this.root.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -446,6 +794,10 @@ export class SkierRig {
     });
     this.poleL.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     this.poleR.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+    // Les grandes surfaces (voile, membranes) ne projettent pas d'ombre pour rester légères.
+    this.paragliderGroup.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = false; });
+    this.membraneL.castShadow = false;
+    this.membraneR.castShadow = false;
   }
 
   /** Signale un atterrissage pour l'écrasement des jambes. */
@@ -463,6 +815,12 @@ export class SkierRig {
     this.poleR.visible = skis;
     this.boardGroup.visible = kind === 'snowboard';
     this.sledGroup.visible = kind === 'sled';
+    this.wingsuitGroup.visible = kind === 'wingsuit';
+    this.paragliderGroup.visible = kind === 'paraglider';
+    this.snowmobileGroup.visible = kind === 'snowmobile';
+    this.bikeGroup.visible = kind === 'bike';
+    this.skatesGroup.visible = kind === 'skates';
+    this.climbGroup.visible = kind === 'climbing';
     if (cosmetics) {
       const outfit = cosmetics.outfit;
       this.matJacket.color.set(outfit === 'gold' ? '#e0a52e' : outfit === 'night' ? '#1b3a6b' : '#ff5a24');
@@ -471,7 +829,23 @@ export class SkierRig {
       this.matSkiCream.color.set(outfit === 'gold' ? '#fff3c4' : '#f5f1e7');
       this.matBoard.color.set(cosmetics.board === 'freeride' ? '#0e7490' : '#16a7c9');
       this.matSled.color.set(cosmetics.sled === 'carbon' ? '#1f2937' : '#e2482f');
+      const outfitHex = outfit === 'gold' ? '#e3a12c' : outfit === 'night' ? '#2f8fd8' : '#ff6426';
+      this.matMembrane.color.set(outfitHex);
+      this.matMembrane.emissive.set(outfitHex);
+      this.matCanopy.color.set(outfitHex);
+      this.matCanopy.emissive.set(outfitHex);
+      this.matGearAccent.color.set(outfitHex);
+      this.matGearAccent.emissive.set(outfitHex);
+      this.matVehicle.color.set(cosmetics.sled === 'carbon' ? '#273244' : outfit === 'night' ? '#1d4ed8' : '#e2482f');
+      this.matBike.color.set(cosmetics.board === 'freeride' ? '#0e7490' : outfit === 'gold' ? '#d39a24' : '#16a7c9');
+      this.matVinyl.color.set(outfit === 'gold' ? '#a66d12' : outfit === 'night' ? '#1e3a8a' : '#ff6426');
     }
+  }
+
+  /** Mode sport spécial : adapte la posture (vol, assise, paroi) sans changer l'équipement. */
+  setSportMode(kind: SpecialKind | null): void {
+    this.sportMode = kind;
+    if (kind !== 'alpinism') this.climbPhase = 0;
   }
 
   getEquipment(): EquipmentKind {
@@ -538,15 +912,7 @@ export class SkierRig {
     const air = this.airBlend;
     const tuck = this.tuckVis;
     const brake = this.brakeVis;
-
-    // ── Racine & inclinaison ─────────────────────────────────────────────────
-    this.root.position.set(state.x, state.y + 0.018, state.z);
-    this.root.rotation.y = state.yaw;
-    this.lean.rotation.z = rollTotal;
-    this.lean.rotation.x = 0.015 * fall;
-    // Snowboard : corps de profil, planche alignée avec la trajectoire.
-    this.lean.rotation.y = damp(this.lean.rotation.y, eq === 'snowboard' && state.status !== 'crashed' ? -0.55 : 0, 9, safeDt);
-    this.boardGroup.rotation.y = 0.55;
+    const mode = this.sportMode;
 
     // Skis : chasse-neige au freinage, légère ouverture, carres.
     const wedge = brake * 0.36 - (1 - brake) * Math.abs(steer) * 0.015;
@@ -563,11 +929,9 @@ export class SkierRig {
     this.skiR.position.x = stanceX;
 
     // ── Bassin & torse ───────────────────────────────────────────────────────
-    const pelvis = new THREE.Vector3(
-      this.visSteer * 0.055 * (1 - air * 0.6) + 0.01 * Math.sin(performance.now() * 0.0017) * (state.status === 'ready' ? 1 : 0),
-      0.955 - 0.265 * crouch - (eq === 'sled' ? 0.275 : 0),
-      0.04 + 0.105 * crouch + (eq === 'sled' ? 0.06 : 0),
-    );
+    let pelvisX = this.visSteer * 0.055 * (1 - air * 0.6) + 0.01 * Math.sin(performance.now() * 0.0017) * (state.status === 'ready' ? 1 : 0);
+    let pelvisY = 0.955 - 0.265 * crouch - (eq === 'sled' ? 0.275 : 0);
+    let pelvisZ = 0.04 + 0.105 * crouch + (eq === 'sled' ? 0.06 : 0);
     let torsoAngle =
       0.14 + 0.16 * crouch + 0.4 * tuck + 0.17 * brake + 0.11 * speedNorm * (1 - air) + 0.16 * air + 0.22 * fall;
     if (eq === 'sled' && state.status !== 'crashed') {
@@ -576,30 +940,128 @@ export class SkierRig {
       torsoAngle += 0.05 + 0.06 * Math.abs(this.visSteer);
     }
 
+    // ── Postures des disciplines spéciales (Lot 3) ───────────────────────────
+    type LimbTarget = (side: -1 | 1, base: THREE.Vector3) => THREE.Vector3;
+    let leanPitchTarget = 0.015 * fall;
+    let headPitchExtra = 0;
+    let headYawExtra = 0;
+    let ankleTarget: LimbTarget | null = null;
+    let handTarget: LimbTarget | null = null;
+    let kneeHintOverride: ((side: -1 | 1) => THREE.Vector3) | null = null;
+    let elbowHintOverride: ((side: -1 | 1) => THREE.Vector3) | null = null;
+    const activeStatus = state.status !== 'crashed';
+    const sportActive = state.status !== 'ready' && state.status !== 'crashed';
+
+    if (mode === 'wingsuit' && sportActive) {
+      pelvisX = 0;
+      pelvisY = 0.62;
+      pelvisZ = -0.06;
+      torsoAngle = 0.04;
+      leanPitchTarget = 1.32;
+      headPitchExtra = -0.62;
+      ankleTarget = (side, hip) => hip.clone().add(new THREE.Vector3(side * 0.17, -0.88, 0.02));
+      kneeHintOverride = () => new THREE.Vector3(0, 0.15, 1);
+      handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * 0.5, 0.1 - Math.abs(this.visSteer) * 0.05, 0.08));
+      elbowHintOverride = (side) => new THREE.Vector3(side * 0.25, 0.8, -0.5);
+    } else if (mode === 'paraglider' && sportActive) {
+      pelvisX = this.visSteer * 0.05;
+      pelvisY = 1.05;
+      pelvisZ = 0.02;
+      torsoAngle = 0.14 + 0.1 * brake;
+      leanPitchTarget = 0.16 + 0.1 * speedNorm;
+      headPitchExtra = -0.32;
+      ankleTarget = (side, hip) => hip.clone().add(new THREE.Vector3(side * 0.15, -0.72, 0.27));
+      kneeHintOverride = (side) => new THREE.Vector3(side * 0.35, 0.25, 1);
+      handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * 0.33, 0.4 + 0.03 * brake, 0.12));
+      elbowHintOverride = (side) => new THREE.Vector3(side * 0.9, 0.05, -0.2);
+    } else if (mode === 'snowmobile' && activeStatus) {
+      pelvisX = this.visSteer * 0.035;
+      pelvisY = 1.0;
+      pelvisZ = -0.2;
+      torsoAngle = 0.3 + 0.08 * brake;
+      leanPitchTarget = 0;
+      headYawExtra = this.visSteer * 0.24;
+      ankleTarget = (side, hip) => hip.clone().add(new THREE.Vector3(side * 0.25, -0.47, 0.44));
+      kneeHintOverride = (side) => new THREE.Vector3(side * 0.55, 0.2, 1);
+      handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * 0.26, -0.3, 0.42));
+      elbowHintOverride = (side) => new THREE.Vector3(side * 0.65, -0.3, -0.5);
+    } else if (mode === 'mountainbike' && activeStatus) {
+      pelvisX = this.visSteer * 0.025;
+      pelvisY = 1.16;
+      pelvisZ = -0.24;
+      torsoAngle = 0.64 + 0.08 * brake;
+      leanPitchTarget = 0;
+      headPitchExtra = -0.22;
+      ankleTarget = (side, hip) => hip.clone().add(new THREE.Vector3(side * 0.12, -0.72 + side * 0.06, 0.08 + side * 0.08));
+      kneeHintOverride = (side) => new THREE.Vector3(side * 0.25, 0.15, 1);
+      handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * 0.27, -0.32, 0.36));
+      elbowHintOverride = (side) => new THREE.Vector3(side * 0.6, -0.15, -0.45);
+    } else if (mode === 'iceskate' && activeStatus) {
+      pelvisY = 0.93 - 0.1 * speedNorm;
+      pelvisZ = 0.06 + 0.08 * speedNorm;
+      torsoAngle = 0.24 + 0.1 * speedNorm + 0.1 * brake;
+      leanPitchTarget = 0.04 * speedNorm;
+      ankleTarget = (side) => new THREE.Vector3(side * (0.165 + Math.abs(this.visSteer) * 0.02), 0.37, -0.02 + side * this.visSteer * 0.03);
+      kneeHintOverride = (side) => new THREE.Vector3(side * 0.28, 0.2, 1);
+      handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * (0.34 + 0.1 * brake), -0.16 + 0.1 * brake, 0.2 + side * this.visSteer * 0.06));
+      elbowHintOverride = (side) => new THREE.Vector3(side * 0.8, -0.2, -0.3);
+    } else if (mode === 'alpinism' && activeStatus) {
+      const climbing = state.status !== 'ready';
+      if (climbing) this.climbPhase += safeDt * 3.1;
+      const cycle = climbing ? Math.sin(this.climbPhase) : 0;
+      const raise = (side: -1 | 1): number => Math.max(0, side === -1 ? cycle : -cycle);
+      pelvisX = climbing ? Math.sin(this.climbPhase * 0.5) * 0.07 : 0;
+      pelvisY = 0.95;
+      pelvisZ = 0.1;
+      torsoAngle = 0.12;
+      leanPitchTarget = 0;
+      headPitchExtra = -0.28;
+      ankleTarget = (side, hip) => hip.clone().add(new THREE.Vector3(side * 0.15, -0.6 + raise(side) * 0.16, 0.34));
+      kneeHintOverride = (side) => new THREE.Vector3(side * 0.42, 0.25, 1);
+      handTarget = (side, shoulder) => shoulder.clone().add(new THREE.Vector3(side * 0.2, 0.14 + raise(side) * (climbing ? 0.34 : 0.1), 0.3));
+      elbowHintOverride = (side) => new THREE.Vector3(side * 0.65, -0.25, -0.2);
+    }
+
+    // ── Racine & inclinaison ─────────────────────────────────────────────────
+    this.root.position.set(state.x, state.y + 0.018, state.z);
+    this.root.rotation.y = state.yaw;
+    this.lean.rotation.z = rollTotal;
+    this.lean.rotation.x = damp(this.lean.rotation.x, leanPitchTarget, 8.5, safeDt);
+    // Snowboard : corps de profil, planche alignée avec la trajectoire.
+    this.lean.rotation.y = damp(this.lean.rotation.y, eq === 'snowboard' && activeStatus && mode === null ? -0.55 : 0, 9, safeDt);
+    this.boardGroup.rotation.y = 0.55;
+
+    const pelvis = new THREE.Vector3(pelvisX, pelvisY, pelvisZ);
     this.pelvisMesh.position.copy(pelvis);
     this.pelvisMesh.rotation.x = torsoAngle * 0.42;
     this.torso.position.copy(pelvis);
     this.torso.rotation.x = torsoAngle;
-    this.head.rotation.x = -torsoAngle * 0.62 - 0.03 - 0.12 * air + 0.18 * fall;
-    this.head.rotation.y = this.visSteer * 0.3 * (1 - air);
+    this.head.rotation.x = -torsoAngle * 0.62 - 0.03 - 0.12 * air + 0.18 * fall + headPitchExtra;
+    this.head.rotation.y = this.visSteer * 0.3 * (1 - air) + headYawExtra;
     this.head.rotation.z = this.visSteer * 0.08 * (1 - air);
 
     const spineDir = new THREE.Vector3(0, Math.cos(torsoAngle), Math.sin(torsoAngle));
     const shoulderBase = pelvis.clone().addScaledVector(spineDir, 0.455);
+    const hipLocals: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
+    const ankleLocals: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
+    const shoulderLocals: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
+    const handLocals: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
 
     // ── Jambes (IK 2 os) ─────────────────────────────────────────────────────
     const kneeHint = new THREE.Vector3(0.12, 0.16, 1).lerp(new THREE.Vector3(0.75 * Math.sign(this.visSteer || 1), 0.55, 0.15), fall * 0.55);
     const ankleY = eq === 'sled' ? 0.46 : eq === 'snowboard' ? 0.36 : 0.4;
     for (const side of [-1, 1] as const) {
       const hip = new THREE.Vector3(pelvis.x + side * 0.112, pelvis.y - 0.015, pelvis.z);
-      const ankle =
-        eq === 'sled'
+      const ankle = ankleTarget
+        ? ankleTarget(side, hip)
+        : eq === 'sled'
           ? new THREE.Vector3(side * 0.13, ankleY, 0.48 + air * 0.08)
           : eq === 'snowboard'
             ? new THREE.Vector3(side * 0.14, ankleY, side * 0.23)
             : new THREE.Vector3(side * (stanceX + 0.005), ankleY, -0.02 + brake * side * side * 0.025);
       const hint = kneeHint.clone();
-      hint.x = Math.abs(hint.x) * side + side * 0.06;
+      if (kneeHintOverride) hint.copy(kneeHintOverride(side));
+      else hint.x = Math.abs(hint.x) * side + side * 0.06;
       const knee = new THREE.Vector3();
       const end = new THREE.Vector3();
       solveTwoBone(hip, ankle, 0.45, 0.45, hint, knee, end);
@@ -609,6 +1071,9 @@ export class SkierRig {
       placeBetween(thigh, hip, knee);
       placeBetween(shin, knee, end);
       kneeMesh.position.copy(knee);
+      const li = side < 0 ? 0 : 1;
+      hipLocals[li].copy(hip);
+      ankleLocals[li].copy(end);
     }
 
     // ── Bras (IK 2 os) + bâtons ──────────────────────────────────────────────
@@ -639,12 +1104,14 @@ export class SkierRig {
         off.lerp(new THREE.Vector3(side * 0.3 + side * fall * 0.22, -0.1 + fall * 0.1, 0.12 + fall * 0.08), 0.28 + 0.36 * air + 0.45 * fall);
       }
 
-      const hand = shoulder.clone().add(off);
+      const hand = handTarget ? handTarget(side, shoulder) : shoulder.clone().add(off);
       const reach = hand.clone().sub(shoulder);
       const maxReach = 0.555;
       if (reach.length() > maxReach) hand.copy(shoulder).addScaledVector(reach.normalize(), maxReach);
 
-      const elbowHint = new THREE.Vector3(side * 0.58 + fall * fallSign * 0.2, -0.48 + fall * 0.55, -0.42 + air * 0.25);
+      const elbowHint = elbowHintOverride
+        ? elbowHintOverride(side)
+        : new THREE.Vector3(side * 0.58 + fall * fallSign * 0.2, -0.48 + fall * 0.55, -0.42 + air * 0.25);
       const elbow = new THREE.Vector3();
       const end = new THREE.Vector3();
       solveTwoBone(shoulder, hand, 0.3, 0.275, elbowHint, elbow, end);
@@ -672,6 +1139,34 @@ export class SkierRig {
       pole.quaternion.setFromUnitVectors(DOWN, dir);
       // Le bâton suit le mouvement de la main ; on retire le grip de la paume.
       pole.position.addScaledVector(dir, 0.02);
+      const ai = side < 0 ? 0 : 1;
+      shoulderLocals[ai].copy(shoulder);
+      handLocals[ai].copy(end);
     }
+
+    // ── Membranes de wingsuit & voile de parapente ───────────────────────────
+    const showMembrane = this.wingsuitGroup.visible && mode === 'wingsuit' && sportActive;
+    this.updateMembrane(this.membraneL, showMembrane, shoulderLocals[0], handLocals[0], hipLocals[0], ankleLocals[0]);
+    this.updateMembrane(this.membraneR, showMembrane, shoulderLocals[1], handLocals[1], hipLocals[1], ankleLocals[1]);
+
+    if (this.paragliderGroup.visible && sportActive) {
+      const t = performance.now() * 0.001;
+      this.canopy.rotation.z = damp(this.canopy.rotation.z, this.visSteer * 0.11 + Math.sin(t * 1.3) * 0.012, 3.5, safeDt);
+      this.canopy.rotation.x = damp(this.canopy.rotation.x, this.brakeVis * 0.1 - 0.03, 3.5, safeDt);
+      this.canopy.position.y = Math.sin(t * 1.6) * 0.055;
+    }
+  }
+
+  /** Met à jour le quadrilatère de membrane (épaule → main → cheville → hanche). */
+  private updateMembrane(mesh: THREE.Mesh, visible: boolean, shoulder: THREE.Vector3, hand: THREE.Vector3, hip: THREE.Vector3, ankle: THREE.Vector3): void {
+    mesh.visible = visible;
+    if (!visible) return;
+    const attr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const pts = [shoulder, hand, ankle, hip];
+    for (let i = 0; i < 4; i++) {
+      attr.setXYZ(i, pts[i].x, pts[i].y, pts[i].z - 0.06);
+    }
+    attr.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
   }
 }

@@ -33,8 +33,40 @@ import {
   type Lift,
   type Trail,
 } from './domain';
-import { DISCIPLINES, nextDiscipline, type DisciplineId } from './disciplines';
-import { Progression, UNLOCKS, type GraphicsPreset, type ProgressReport, type QualityTier } from './progression';
+import { DISCIPLINES, DISCIPLINE_ORDER, nextDiscipline, isSpecialDiscipline, type DisciplineId } from './disciplines';
+import {
+  ACTIVITY_BY_ID,
+  ZONE_BY_ID,
+  canUseDiscipline,
+  combeSlalomGates,
+  localLeaderboard,
+  zoneForDiscipline,
+  type ActivityDef,
+  type Gate,
+  type Medal,
+  type MilestoneCounts,
+  type SeriesObjective,
+  type SportZone,
+} from './activities';
+import {
+  createSportState,
+  isSpecialKind,
+  resetSportState,
+  stepSport,
+  type SpecialKind,
+  type SportEvent,
+  type SportInput,
+  type SportState,
+} from './sports';
+import { formatTime } from './format';
+import {
+  Progression,
+  UNLOCKS,
+  type GraphicsPreset,
+  type MilestoneReport,
+  type ProgressReport,
+  type QualityTier,
+} from './progression';
 import {
   WEATHERS,
   advanceClock,
@@ -48,7 +80,7 @@ import {
   type SkyState,
   type WeatherKind,
 } from './weather';
-import type { GameUI, HudGps } from '../ui/ui';
+import type { GameUI, HudGps, HudData } from '../ui/ui';
 import { MapView, type TeleportTarget } from '../ui/map';
 import { AudioEngine } from '../audio/audio';
 import { CameraRig } from '../render/camera';
@@ -59,6 +91,7 @@ import { createResort } from '../render/resort';
 import { createDomainScene, type DomainScene } from '../render/domainScene';
 import { WeatherFx } from '../render/weatherFx';
 import { SkierRig } from '../render/skierRig';
+import { createSportZones, type SportZonesRender } from '../render/sportZones';
 import { PowderSystem } from '../render/powder';
 import { createEnvironmentMap, createSnowBumpTexture } from '../render/textures';
 import { createPostFX, type PostFX } from '../render/postfx';
@@ -66,6 +99,21 @@ import { createPostFX, type PostFX } from '../render/postfx';
 const FIXED_STEP = 1 / 120;
 const SOUND_KEY = 'alpine.valmont.sound';
 const COMBE_ID = 'combe-du-chamois';
+
+interface ActiveActivity {
+  def: ActivityDef;
+  time: number;
+  score: number;
+  gatesPassed: number;
+  laps: number;
+  tricks: number;
+  maxSpeed: number;
+  done: boolean;
+  gates: readonly Gate[] | null;
+  gateKey: string | null;
+  speedReached: boolean;
+  bestRank: number | null;
+}
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -114,6 +162,7 @@ export class Game {
   private domainScene!: DomainScene;
   private weatherFx!: WeatherFx;
   private mapView!: MapView;
+  private specialZones!: SportZonesRender;
   private resortUpdate: (time: number) => void = () => {};
 
   private lowPower = false;
@@ -128,6 +177,13 @@ export class Game {
   private liftT = 0;
   private gps: GpsDestination | null = null;
   private mapOpen = false;
+
+  private special: SportState | null = null;
+  private specialZone: SportZone | null = null;
+  private activeActivity: ActiveActivity | null = null;
+  private lastActivityId: string | null = null;
+  private tCursor: DisciplineId = 'alpine';
+  private audioSceneKey = '';
 
   private worldTime = 0;
   private accumulator = 0;
@@ -182,6 +238,8 @@ export class Game {
     this.domainScene = createDomainScene(this.domain, this.lowPower);
     this.scene.add(this.domainScene.group);
     this.colliders.addAll(this.domainScene.colliders);
+    this.specialZones = createSportZones(this.lowPower);
+    this.scene.add(this.specialZones.group);
     this.weatherFx = new WeatherFx(this.lowPower);
     this.scene.add(this.weatherFx.points);
     await nextFrame();
@@ -193,6 +251,8 @@ export class Game {
 
     this.currentTrail = this.domain.trailById[COMBE_ID];
     this.disciplineId = this.progress.data.lastDiscipline;
+    if (isSpecialDiscipline(this.disciplineId)) this.disciplineId = 'alpine';
+    this.tCursor = this.disciplineId;
     this.physics.setDiscipline(this.disciplineId);
     this.physics.setConditions(weatherModifiers(this.clock.weather));
     this.physics.setTrailProbe((x, z) => this.isOnDomainTrail(x, z));
@@ -202,6 +262,8 @@ export class Game {
 
     this.ui.setSoundEnabled(this.soundOn);
     this.audio.setEnabled(this.soundOn);
+    this.syncAudioMixer();
+    this.syncAudioScene(true);
     this.ui.setCameraName(this.cameraRig.mode.name);
     this.ui.setMenuDistance(trailLength());
     this.ui.renderSettings(this.progress, this.qualityForced);
@@ -215,6 +277,7 @@ export class Game {
       onClearGps: () => this.clearGps(),
       onClose: () => this.closeMap(),
     });
+    this.mapView.setDiscoveredZones([...this.progress.data.collection.zones]);
     this.onWeatherChanged(false);
     await nextFrame();
 
@@ -421,10 +484,12 @@ export class Game {
       this.cameraRig.update(dt, this.state);
       this.powder.update(dt);
       this.audio.update(0, 0, 0, false, false, false);
+      this.syncAudioScene();
     }
 
     this.resortUpdate(this.worldTime);
     this.domainScene.update(this.worldTime, this.skyState.night);
+    this.specialZones.update(this.worldTime);
     this.sky.update(this.cameraRig.camera.position, this.worldTime);
     this.terrain.update(this.worldTime);
     this.updateSun();
@@ -456,6 +521,12 @@ export class Game {
     const steer = clamp(frame.steer * sensitivity, -1, 1);
     const forward = frame.forward;
     const brake = frame.brake;
+
+    // ── Disciplines spéciales (vol, véhicules, glace, escalade) : simulateur dédié.
+    if (this.special && this.specialZone) {
+      this.stepPlayingSpecial(dt, frame.jump, steer, forward, brake);
+      return;
+    }
 
     // ── Trajet en remontée : la physique est suspendue, le joueur suit le câble.
     if (this.ridingLift) {
@@ -503,6 +574,9 @@ export class Game {
     if (this.ui.getState() !== 'playing') return;
     if (this.ridingLift) return;
 
+    this.tickSnowActivity(dt);
+    if (this.ui.getState() !== 'playing') return;
+
     const activeSteer = this.state.status === 'crashed' ? 0 : steer;
     this.rig.update(dt, this.state, { steer: activeSteer });
     this.powder.emitSpray(this.state, activeSteer, brake, dt);
@@ -510,6 +584,7 @@ export class Game {
     this.cameraRig.update(dt, this.state);
     this.updateHud();
     this.updatePrompt();
+    this.syncAudioScene();
     this.audio.update(
       this.state.speed * 3.6,
       this.state.edge,
@@ -518,6 +593,569 @@ export class Game {
       this.state.status === 'airborne',
       this.state.status === 'skiing' || this.state.status === 'airborne',
     );
+  }
+
+  // ── Disciplines spéciales : boucle, événements, activités ────────────────
+
+  private syncAudioMixer(): void {
+    const s = this.progress.data.settings;
+    this.audio.setMixer({ master: s.audioMaster, music: s.musicVolume, ambience: s.ambienceVolume, sfx: s.sfxVolume });
+  }
+
+  private syncAudioScene(force = false): void {
+    const s = this.state;
+    const sp = this.special;
+    let zone: 'station' | 'piste' | 'horspiste' | 'sommet' = 'piste';
+    let surface: 'snow' | 'ice' | 'rock' | 'trail' | 'air' = 'snow';
+    if (sp) {
+      if (sp.kind === 'alpinism') {
+        surface = 'rock';
+        zone = 'sommet';
+      } else if (sp.kind === 'iceskate') {
+        surface = 'ice';
+        zone = 'piste';
+      } else if (sp.kind === 'mountainbike') {
+        surface = 'trail';
+        zone = 'horspiste';
+      } else if (sp.kind === 'wingsuit' || sp.kind === 'paraglider') {
+        surface = 'air';
+        zone = 'horspiste';
+      } else {
+        surface = 'snow';
+        zone = 'piste';
+      }
+    } else {
+      const uiState = this.ui.getState();
+      if (uiState === 'menu' || uiState === 'loading') {
+        zone = 'station';
+      } else {
+        let nearStation = false;
+        for (const st of this.domain.stations) {
+          if (Math.hypot(s.x - st.x, s.z - st.z) < 55) nearStation = true;
+        }
+        if (nearStation) zone = 'station';
+        else if (s.offTrail) zone = s.y > 760 ? 'sommet' : 'horspiste';
+        else if (s.y > 800) zone = 'sommet';
+        else zone = 'piste';
+      }
+    }
+    const key = `${zone}|${surface}|${this.disciplineId}`;
+    if (!force && key === this.audioSceneKey) return;
+    this.audioSceneKey = key;
+    this.audio.setScene({ zone, discipline: this.disciplineId, surface });
+  }
+
+  private checkMilestones(announce = true): MilestoneReport {
+    const d = this.progress.data;
+    const counts: MilestoneCounts = {
+      trails: d.collection.trails.length,
+      lifts: d.collection.lifts.length,
+      summits: d.collection.summits.length,
+      stations: d.collection.stations.length,
+      zones: d.collection.zones.length,
+      medals: this.progress.medalCount(),
+    };
+    const report = this.progress.checkCollectionRewards(counts);
+    if (announce && report.milestones.length > 0) {
+      const first = report.milestones[0];
+      const more = report.milestones.length > 1 ? ` (+${report.milestones.length - 1})` : '';
+      this.ui.showToast(`Collection : ${first.title}${more} · +${report.xpGained} XP`, 'good', 3000);
+    }
+    return report;
+  }
+
+  private syncStateFromSpecial(): void {
+    const sp = this.special;
+    if (!sp) return;
+    const s = this.state;
+    s.x = sp.x;
+    s.y = sp.y;
+    s.z = sp.z;
+    s.yaw = sp.yaw;
+    s.vx = sp.vx;
+    s.vy = sp.vy;
+    s.vz = sp.vz;
+    s.speed = sp.speed;
+    s.edge = 0;
+    s.brakeAmount = 0;
+    s.offTrail = false;
+    const flying = sp.kind === 'wingsuit' || sp.kind === 'paraglider';
+    if (sp.status === 'ready') s.status = 'ready';
+    else if (sp.status === 'crashed') s.status = 'crashed';
+    else if (sp.status === 'landed' || sp.status === 'finished') s.status = 'finished';
+    else s.status = flying ? 'airborne' : 'skiing';
+  }
+
+  private stepPlayingSpecial(dt: number, jumpPressed: boolean, steer: number, forward: number, brake: number): void {
+    const sp = this.special;
+    const zone = this.specialZone;
+    if (!sp || !zone) return;
+    if (jumpPressed && sp.status === 'crashed' && !this.activeActivity) {
+      this.recoverSpecial();
+      return;
+    }
+    const input: SportInput = { steer, forward, brake, jump: jumpPressed || this.pendingJump };
+    this.pendingJump = false;
+    const act = this.activeActivity;
+    const gates = act && !act.done ? act.gates : null;
+    this.accumulator = Math.min(this.accumulator + dt, 0.1);
+    let steps = 0;
+    while (this.accumulator >= FIXED_STEP && steps < 8) {
+      this.accumulator -= FIXED_STEP;
+      steps++;
+      const events = stepSport(sp, zone, input, FIXED_STEP, gates);
+      for (const ev of events) this.handleSportEvent(ev);
+      if (this.ui.getState() !== 'playing' || sp.status === 'crashed' || sp.status === 'landed' || sp.status === 'finished') break;
+    }
+    if (this.ui.getState() !== 'playing') return;
+
+    if (act && !act.done) {
+      if (sp.status !== 'ready') {
+        act.time += dt;
+        act.maxSpeed = Math.max(act.maxSpeed, sp.speed * 3.6);
+      }
+      if (act.def.timeLimit > 0 && act.time >= act.def.timeLimit && sp.status === 'active') {
+        this.finishActivity(false, 'Temps écoulé');
+        return;
+      }
+    }
+
+    this.syncStateFromSpecial();
+    this.rig.update(dt, this.state, { steer });
+    if (sp.kind === 'snowmobile') this.powder.emitSpray(this.state, steer, brake, dt);
+    this.powder.update(dt);
+    this.cameraRig.update(dt, this.state);
+    this.updateHud();
+    this.updatePrompt();
+    this.syncAudioScene();
+    const flying = sp.kind === 'wingsuit' || sp.kind === 'paraglider';
+    this.audio.update(sp.speed * 3.6, sp.iceSlide, brake, false, flying, sp.status === 'active');
+  }
+
+  private recoverSpecial(): void {
+    const sp = this.special;
+    const zone = this.specialZone;
+    if (!sp || !zone) return;
+    resetSportState(sp, zone);
+    this.accumulator = 0;
+    this.pendingJump = false;
+    this.powder.reset();
+    this.syncStateFromSpecial();
+    this.cameraRig.snap(this.state, 'play');
+    this.audio.onRecover();
+    this.ui.showToast(`Retour au départ · ${zone.name}`, '', 1600);
+    this.lastPrompt = '';
+    this.updateHud();
+    this.updatePrompt();
+  }
+
+  private handleSportEvent(ev: SportEvent): void {
+    const sp = this.special;
+    const zone = this.specialZone;
+    if (!sp || !zone) return;
+    const act = this.activeActivity;
+    switch (ev.type) {
+      case 'start': {
+        this.ui.setPrompt('', false);
+        break;
+      }
+      case 'ring': {
+        this.audio.onRing();
+        this.specialZones.setGateProgress(zone.id, sp.nextCheckpoint);
+        if (act && !act.done) act.gatesPassed = sp.nextCheckpoint;
+        const total = zone.rings?.length ?? 0;
+        const suffix = sp.nextCheckpoint >= total ? ' — reste l’atterrissage' : '';
+        this.ui.showToast(`Anneau ${ev.index + 1} / ${total}${suffix}`, 'good', 1300);
+        break;
+      }
+      case 'gate': {
+        this.audio.onGate();
+        if (act && !act.done) this.onSpecialGate(sp, act);
+        break;
+      }
+      case 'hold': {
+        if (ev.index >= 0) {
+          this.audio.onHold();
+          this.specialZones.setGateProgress(zone.id, ev.index);
+          if (act && !act.done) act.gatesPassed = ev.index;
+        }
+        break;
+      }
+      case 'slip': {
+        this.audio.onRecover();
+        this.shake(0.18);
+        if (act && !act.done) act.gatesPassed = sp.climbIndex;
+        this.ui.showToast('Endurance épuisée : deux prises perdues', 'warn', 1800);
+        break;
+      }
+      case 'land': {
+        this.onSpecialLand(sp, zone, ev);
+        break;
+      }
+      case 'crash': {
+        this.audio.onCrash();
+        this.shake(0.62);
+        if (act && !act.done) {
+          this.finishActivity(false, 'Chute à l’atterrissage');
+        } else {
+          this.ui.showToast('Chute ! Appuie sur Saut pour repartir', 'warn', 1800);
+        }
+        break;
+      }
+      case 'recover': {
+        this.pendingJump = false;
+        break;
+      }
+      case 'finish': {
+        if (act && !act.done && act.def.kind === 'climb') {
+          act.gatesPassed = zone.holds?.length ?? act.def.target;
+          act.time = Math.max(act.time, sp.time);
+          this.finishActivity(true);
+        } else {
+          this.ui.showToast('Sommet de la voie atteint !', 'good', 2100);
+        }
+        break;
+      }
+    }
+  }
+
+  private onSpecialGate(sp: SportState, act: ActiveActivity): void {
+    const gates = act.gates;
+    if (!gates || gates.length === 0) return;
+    const def = act.def;
+    if (def.kind === 'circuit') {
+      if (sp.nextCheckpoint >= gates.length) {
+        act.laps += 1;
+        if (act.laps >= def.target) {
+          act.gatesPassed = gates.length;
+          act.time = sp.time;
+          this.finishActivity(true);
+          return;
+        }
+        sp.nextCheckpoint = 0;
+        act.gatesPassed = 0;
+        this.ui.showToast(`Tour ${act.laps} / ${def.target}`, 'good', 1400);
+        this.specialZones.setGateProgress(act.gateKey, 0);
+      } else {
+        act.gatesPassed = sp.nextCheckpoint;
+        this.specialZones.setGateProgress(act.gateKey, sp.nextCheckpoint);
+      }
+    } else {
+      act.gatesPassed = sp.nextCheckpoint;
+      this.specialZones.setGateProgress(act.gateKey, sp.nextCheckpoint);
+      if (sp.nextCheckpoint >= gates.length) {
+        act.time = sp.time;
+        this.finishActivity(true);
+      }
+    }
+  }
+
+  private onSpecialLand(sp: SportState, zone: SportZone, ev: Extract<SportEvent, { type: 'land' }>): void {
+    if (!ev.ok) return; // l'échec est traité par l'évènement crash
+    this.audio.onLand(0.4);
+    this.shake(0.08);
+    this.ui.showToast(`Atterrissage réussi · précision ${Math.round(ev.accuracy * 100)} %`, 'good', 2000);
+    const act = this.activeActivity;
+    if (!act || act.done) return;
+    if (act.def.kind === 'landing') {
+      act.score = ev.accuracy;
+      if (ev.accuracy >= act.def.thresholds.bronze) {
+        act.time = sp.time;
+        this.finishActivity(true);
+      } else {
+        this.finishActivity(false, 'Trop loin de la cible');
+      }
+    } else if (act.def.kind === 'rings') {
+      const rings = zone.rings?.length ?? 0;
+      if (sp.nextCheckpoint >= rings) {
+        act.time = sp.time;
+        this.finishActivity(true);
+      } else {
+        this.finishActivity(false, 'Anneaux manqués');
+      }
+    }
+  }
+
+  private tickSnowActivity(dt: number): void {
+    const act = this.activeActivity;
+    if (!act || act.done) return;
+    const def = act.def;
+    const s = this.state;
+    if (s.status === 'crashed') return;
+    act.time += dt;
+    act.maxSpeed = Math.max(act.maxSpeed, s.speed * 3.6);
+    if (def.kind === 'slalom' && act.gates && act.gates.length > 0) {
+      while (act.gatesPassed < act.gates.length) {
+        const g = act.gates[act.gatesPassed];
+        if (Math.hypot(s.x - g.x, s.z - g.z) <= g.r + 2.4) {
+          act.gatesPassed += 1;
+          this.audio.onGate();
+          this.ui.showToast(`Porte ${act.gatesPassed} / ${act.gates.length}`, 'good', 1100);
+        } else break;
+      }
+      if (act.gatesPassed >= act.gates.length) {
+        this.finishActivity(true);
+        return;
+      }
+    }
+    if (def.kind === 'speed') {
+      act.score = act.maxSpeed;
+      if (!act.speedReached && act.maxSpeed >= def.target) {
+        act.speedReached = true;
+        this.ui.showToast(`Objectif atteint : ${Math.round(act.maxSpeed)} km/h — continue pour la médaille !`, 'good', 2200);
+      }
+    }
+    if (def.timeLimit > 0 && act.time >= def.timeLimit) {
+      if (def.kind === 'speed') {
+        const ok = act.maxSpeed >= def.target;
+        act.score = act.maxSpeed;
+        this.finishActivity(ok, ok ? undefined : 'Vitesse insuffisante');
+      } else {
+        this.finishActivity(false, 'Temps écoulé');
+      }
+    }
+  }
+
+  private finishActivity(success: boolean, reason?: string): void {
+    const act = this.activeActivity;
+    if (!act || act.done) return;
+    act.done = true;
+    const def = act.def;
+    const sp = this.special;
+    this.input.setActive(false);
+    this.pendingJump = false;
+    this.ui.setLiftPrompt(null);
+    const time = Math.max(0.01, Math.max(act.time, sp && sp.status !== 'ready' ? sp.time : 0));
+    const rawScore = def.kind === 'landing' ? act.score : def.kind === 'speed' ? act.maxSpeed : 0;
+
+    const record = this.progress.activityRecord(def.id);
+    let medal: Medal | null = null;
+    let isRecord = false;
+    let newMedal = false;
+    let firstCompletion = false;
+    let previousBest: number | null = null;
+    let bestTime: number | null = record?.completed ? record.time : null;
+    let bestScore: number | null = record?.completed ? record.score : null;
+    let rank: number | null = null;
+    const rewards: string[] = [];
+    let series: SeriesObjective[] = [];
+    let completedChallenges: string[] = [];
+
+    if (success) {
+      const report = this.progress.completeActivity(def, { time, score: rawScore, completed: true });
+      medal = report.medal;
+      isRecord = report.isRecord;
+      newMedal = report.newMedal;
+      firstCompletion = report.firstCompletion;
+      previousBest = report.previousBest;
+      bestTime = report.bestTime;
+      bestScore = report.bestScore;
+      series = report.seriesCompleted;
+      completedChallenges = report.completed.map((c) => c.title);
+      if (report.xpGained > 0) rewards.push(`+${report.xpGained} XP`);
+      if (report.creditsGained > 0) rewards.push(`+${report.creditsGained} ◆`);
+      if (report.levelAfter > report.levelBefore) rewards.push(`Niveau ${report.levelAfter} !`);
+      for (const title of completedChallenges) rewards.push(`Défi : ${title}`);
+      for (const s of series) rewards.push(`Série ${DISCIPLINES[s.discipline].short} : ${s.title}`);
+      const lb = localLeaderboard(def, { time: report.bestTime, score: report.bestScore, completed: true });
+      rank = lb.rank;
+      const ms = this.checkMilestones(false);
+      for (const m of ms.milestones) rewards.push(`Collection : ${m.title}`);
+    } else {
+      rewards.push(`Objectif : ${def.objective}`);
+    }
+
+    this.ui.setFinishActivity({
+      def,
+      success,
+      reason,
+      time,
+      score: rawScore,
+      bestTime,
+      bestScore,
+      previousBest,
+      medal,
+      isRecord,
+      newMedal,
+      firstCompletion,
+      rank,
+      rewards,
+    });
+    this.ui.setState('finished');
+    this.audio.onFinish(success);
+    this.audio.update(0, 0, 0, false, false, false);
+    this.updateHud();
+    this.lastFrame = performance.now();
+  }
+
+  private enterSpecialZone(zone: SportZone, announceDiscovery = true): void {
+    const kind = zone.discipline;
+    if (!isSpecialKind(kind)) return;
+    this.leaveSpecial();
+    this.specialZone = zone;
+    this.special = createSportState(kind, zone);
+    this.disciplineId = kind;
+    this.tCursor = kind;
+    this.physics.setDiscipline(kind);
+    this.rig.setEquipment(DISCIPLINES[kind].equipment, this.progress.cosmeticState());
+    this.ui.setPauseDiscipline(kind);
+    this.rig.setSportMode(kind);
+    this.specialZones.setActive(zone.id);
+    this.specialZones.setGateProgress(zone.id, 0);
+    this.pendingJump = false;
+    this.accumulator = 0;
+    this.powder.reset();
+    this.lastPrompt = '';
+    this.syncStateFromSpecial();
+    this.cameraRig.snap(this.state, 'play');
+    this.syncAudioScene(true);
+    const report = this.progress.discoverZone(zone.id);
+    if (announceDiscovery) {
+      if (report.xpGained > 0) this.handleProgress(report, `Zone découverte : ${zone.name} · +40 XP`);
+      else this.checkMilestones();
+    }
+  }
+
+  private leaveSpecial(): void {
+    if (!this.special && !this.specialZone) return;
+    this.special = null;
+    this.specialZone = null;
+    this.accumulator = 0;
+    this.specialZones?.setActive(null);
+    this.rig.setSportMode(null);
+  }
+
+  private applyDiscipline(id: DisciplineId): void {
+    this.disciplineId = id;
+    this.tCursor = id;
+    this.physics.setDiscipline(id);
+    this.rig.setEquipment(DISCIPLINES[id].equipment, this.progress.cosmeticState());
+    if (isSpecialKind(id)) this.rig.setSportMode(id);
+    else this.rig.setSportMode(null);
+    this.ui.setPauseDiscipline(id);
+  }
+
+  private resetSkierAt(x: number, z: number, yaw: number): void {
+    const s = this.state;
+    s.x = x;
+    s.z = z;
+    s.y = heightAt(x, z);
+    s.vx = 0;
+    s.vy = 0;
+    s.vz = 0;
+    s.speed = 0;
+    s.yaw = yaw;
+    s.airTime = 0;
+    s.airSpin = 0;
+    s.trickTurns = 0;
+    s.edge = 0;
+    s.slip = 0;
+    s.tuck = 0;
+    s.brakeAmount = 0;
+    s.offTrail = false;
+    s.crashTime = 0;
+    s.crashes = 0;
+    s.slipTimer = 0;
+    s.runTime = 0;
+    s.maxSpeed = 0;
+    s.finished = false;
+    s.status = 'ready';
+    this.pendingJump = false;
+    this.accumulator = 0;
+    this.distanceAccum = 0;
+    this.trailTimer = 0;
+    this.powder.reset();
+    this.cameraRig.snap(s, 'play');
+    this.rig.update(0.016, s, { steer: 0 });
+  }
+
+  /** Lance une activité : téléporte dans sa zone, met la bonne discipline et démarre le chrono. */
+  startActivity(id: string): void {
+    const def = ACTIVITY_BY_ID[id];
+    if (!def) return;
+    const uiState = this.ui.getState();
+    if (uiState === 'loading') return;
+    void this.audio.start();
+    this.ui.closePanels(true);
+    if (uiState === 'menu') this.cameraRig.setContext('play', this.state);
+    this.input.setActive(true);
+    this.ridingLift = null;
+    this.rig.root.visible = true;
+    this.activeActivity = {
+      def,
+      time: 0,
+      score: 0,
+      gatesPassed: 0,
+      laps: 0,
+      tricks: 0,
+      maxSpeed: 0,
+      done: false,
+      gates: null,
+      gateKey: null,
+      speedReached: false,
+      bestRank: null,
+    };
+    this.lastActivityId = id;
+    const act = this.activeActivity;
+    const zone = ZONE_BY_ID[def.zoneId] ?? null;
+
+    if (zone && isSpecialDiscipline(def.discipline) && isSpecialKind(zone.discipline)) {
+      this.enterSpecialZone(zone, false);
+      if (def.kind === 'circuit') {
+        act.gates = zone.gates ?? null;
+        act.gateKey = zone.id;
+      } else if (def.kind === 'slalom') {
+        act.gates = zone.slalomGates ?? null;
+        act.gateKey = `${zone.id}#slalom`;
+      } else if (def.kind === 'rails') {
+        const useRails = def.id === 'vtt-rails';
+        act.gates = (useRails ? zone.rails : zone.gates) ?? null;
+        act.gateKey = useRails ? `${zone.id}#rails` : zone.id;
+      }
+      if (act.gateKey) this.specialZones.setGateProgress(act.gateKey, 0);
+    } else {
+      this.leaveSpecial();
+      this.applyDiscipline(def.discipline);
+      if (zone && zone.id === 'snowpark-arolles') {
+        this.currentTrail = this.domain.trailById[COMBE_ID];
+        this.domainScene.setCurrentTrail(this.currentTrail);
+        this.physics.setFinishEnabled(false);
+        this.resetSkierAt(zone.start.x, zone.start.z, zone.start.yaw);
+        const zrep = this.progress.discoverZone(zone.id);
+        if (zrep.xpGained > 0) this.handleProgress(zrep, `Zone découverte : ${zone.name} · +40 XP`);
+      } else {
+        const trail = (def.trailId ? this.domain.trailById[def.trailId] : null) ?? this.domain.trailById[COMBE_ID];
+        this.currentTrail = trail;
+        this.domainScene.setCurrentTrail(trail);
+        this.physics.setFinishEnabled(trail.id === COMBE_ID);
+        if (def.kind === 'slalom') {
+          const gates = combeSlalomGates();
+          act.gates = gates;
+          const g0 = gates[0];
+          const p = trailPointAt(trail, clamp(progressOnTrail(trail, g0.x, g0.z) - 0.035, 0.01, 0.9));
+          this.resetSkierAt(p.x, p.z, p.yaw);
+        } else {
+          const p = trailPointAt(trail, 0.02);
+          this.resetSkierAt(p.x, p.z, p.yaw);
+        }
+      }
+    }
+    this.ui.setLiftPrompt(null);
+    this.ui.setState('playing');
+    this.ui.setPrompt('', false);
+    this.lastPrompt = '';
+    this.ui.showToast(`Défi : ${def.name}`, 'good', 2000);
+    this.syncAudioScene(true);
+    this.lastFrame = performance.now();
+    this.updateHud();
+    this.updatePrompt();
+  }
+
+  restartActivity(): void {
+    const id = this.activeActivity?.def.id ?? this.lastActivityId;
+    if (!id) return;
+    void this.audio.start();
+    this.startActivity(id);
   }
 
   private updateSun(): void {
@@ -627,6 +1265,9 @@ export class Game {
   }
 
   private handleProgress(report: ProgressReport, message?: string): void {
+    if (report.xpGained > 0 || report.creditsGained > 0 || report.completed.length > 0) {
+      if (this.checkMilestones()) return;
+    }
     if (report.completed.length > 0) {
       const first = report.completed[0];
       const more = report.completed.length > 1 ? ` (+${report.completed.length - 1})` : '';
@@ -786,6 +1427,17 @@ export class Game {
         this.audio.onTrick();
         const report = this.progress.addTrick();
         this.handleProgress(report);
+        const act = this.activeActivity;
+        if (act && !act.done && act.def.kind === 'tricks') {
+          act.tricks += 1;
+          act.gatesPassed = act.tricks;
+          this.ui.showToast(`Figure ${act.tricks} / ${act.def.target}`, 'good', 1500);
+          if (act.tricks >= act.def.target) {
+            act.time = Math.max(act.time, s.runTime);
+            this.finishActivity(true);
+            return;
+          }
+        }
         const suffix = report.completed.length > 0 ? ` · Défi : ${report.completed[0].title}` : '';
         this.ui.showToast(`${ev.turns * 360}° !${suffix}`, 'good', 1900);
         break;
@@ -872,6 +1524,27 @@ export class Game {
   }
 
   private finishRun(ev: Extract<PhysicsEvent, { type: 'finish' }>): void {
+    const act = this.activeActivity;
+    if (act && !act.done) {
+      const def = act.def;
+      if (def.kind === 'descent' && def.trailId === this.currentTrail.id && def.discipline === this.disciplineId) {
+        act.time = ev.time;
+        act.score = 0;
+        this.finishActivity(true);
+        return;
+      }
+      if (def.kind === 'speed') {
+        act.time = ev.time;
+        act.score = act.maxSpeed;
+        const ok = act.maxSpeed >= def.target;
+        this.finishActivity(ok, ok ? undefined : 'Vitesse insuffisante');
+        return;
+      }
+      if (def.kind === 'slalom' && this.currentTrail.id === COMBE_ID) {
+        this.finishActivity(false, 'Portes manquées');
+        return;
+      }
+    }
     this.input.setActive(false);
     this.pendingJump = false;
     this.ridingLift = null;
@@ -903,7 +1576,102 @@ export class Game {
 
   // ── HUD & invites ─────────────────────────────────────────────────────────
 
+  private hudActivity(): HudData['activity'] {
+    const act = this.activeActivity;
+    if (!act) return null;
+    const def = act.def;
+    const sp = this.special;
+    const zone = this.specialZone;
+    let progressText = def.objective;
+    let progress = 0;
+    if (def.kind === 'descent') {
+      progressText = 'Terminer la Combe du Chamois';
+      progress = this.currentTrail.id === COMBE_ID ? trailProgress(this.state.z) : progressOnTrail(this.currentTrail, this.state.x, this.state.z);
+    } else if (def.kind === 'slalom') {
+      const total = act.gates?.length ?? def.target;
+      progressText = `Portes ${act.gatesPassed} / ${total}`;
+      progress = act.gatesPassed / Math.max(1, total);
+    } else if (def.kind === 'speed') {
+      progressText = `Vitesse max ${Math.round(act.maxSpeed)} / ${def.target} km/h`;
+      progress = act.maxSpeed / Math.max(1, def.target);
+    } else if (def.kind === 'tricks') {
+      progressText = `Figures ${act.tricks} / ${def.target}`;
+      progress = act.tricks / Math.max(1, def.target);
+    } else if (def.kind === 'rings') {
+      const total = zone?.rings?.length ?? def.target;
+      const passed = sp?.nextCheckpoint ?? 0;
+      progressText = passed >= total ? 'Anneaux OK — reste l’atterrissage' : `Anneaux ${passed} / ${total}`;
+      progress = passed / Math.max(1, total);
+    } else if (def.kind === 'landing') {
+      progressText = 'Poser sur la cible';
+      progress = sp && zone?.landing ? clamp(1 - Math.hypot(sp.x - zone.landing.x, sp.z - zone.landing.z) / Math.max(1, zone.landing.r), 0, 1) : 0;
+    } else if (def.kind === 'circuit') {
+      const gates = act.gates?.length ?? 8;
+      const frac = sp ? Math.min(1, sp.nextCheckpoint / gates) : 0;
+      progressText = `Tours ${act.laps} / ${def.target}`;
+      progress = clamp((act.laps + frac) / Math.max(1, def.target), 0, 1);
+    } else if (def.kind === 'rails') {
+      progressText = `Checkpoints ${act.gatesPassed} / ${def.target}`;
+      progress = act.gatesPassed / Math.max(1, def.target);
+    } else if (def.kind === 'climb') {
+      progressText = sp ? `Prises ${sp.climbIndex} / ${def.target}` : def.objective;
+      progress = sp ? sp.climbIndex / Math.max(1, def.target) : 0;
+    }
+    const limit = def.timeLimit > 0 ? def.timeLimit - act.time : 0;
+    return {
+      name: def.name,
+      icon: def.icon,
+      progressText,
+      timeText: def.timeLimit > 0 ? `${formatTime(Math.max(0, act.time))} / ${formatTime(def.timeLimit)}` : formatTime(act.time),
+      progress: clamp(progress, 0, 1),
+      urgent: def.timeLimit > 0 && limit <= 10,
+    };
+  }
+
   private updateHud(): void {
+    if (this.special && this.specialZone) {
+      const sp = this.special;
+      const zone = this.specialZone;
+      const spec = DISCIPLINES[this.disciplineId];
+      const act = this.activeActivity;
+      const hAct = this.hudActivity();
+      const prog = act
+        ? hAct?.progress ?? 0
+        : zone.rings
+          ? sp.nextCheckpoint / Math.max(1, zone.rings.length)
+          : sp.climbIndex / Math.max(1, zone.holds?.length ?? 1);
+      const gpsHud: HudGps | null = this.gps
+        ? { name: this.gps.name, distance: gpsDistance(this.gps, sp.x, sp.z), relative: wrapAngle(gpsBearing(this.gps, sp.x, sp.z) - sp.yaw) }
+        : null;
+      const weather = WEATHERS[this.clock.weather];
+      const temp = `${this.skyState.tempC < 0 ? '−' : ''}${Math.abs(this.skyState.tempC)} °C`;
+      this.ui.updateHud({
+        speedKmh: sp.speed * 3.6,
+        timer: act && sp.status !== 'ready' ? act.time : sp.time,
+        altitude: sp.y,
+        progress: prog,
+        offTrail: sp.thermal > 0.1,
+        crashed: sp.status === 'crashed',
+        ready: sp.status === 'ready',
+        trailName: act ? act.def.name : zone.name,
+        difficultyLabel: act ? `DÉFI · ${spec.short}` : zone.short,
+        badge: zone.icon,
+        badgeClass: 'trail-badge-blue',
+        disciplineShort: spec.short,
+        disciplineIcon: spec.icon,
+        weatherIcon: weather.icon,
+        weatherShort: this.skyState.short,
+        clock: formatGameTime(this.clock.minutes),
+        tempLabel: temp,
+        level: this.progress.level,
+        xp: this.progress.data.xp,
+        credits: this.progress.data.credits,
+        gps: gpsHud,
+        activity: hAct,
+      });
+      this.ui.drawMinimap({ x: sp.x, z: sp.z, yaw: sp.yaw, speed: sp.speed });
+      return;
+    }
     const s = this.state;
     const trail = this.currentTrail;
     const info = DIFFICULTIES[trail.difficulty];
@@ -941,12 +1709,57 @@ export class Game {
       xp: this.progress.data.xp,
       credits: this.progress.data.credits,
       gps: gpsHud,
+      activity: this.hudActivity(),
     });
     this.ui.drawMinimap({ x: s.x, z: s.z, yaw: s.yaw, speed: s.speed });
   }
 
   private updatePrompt(): void {
     const s = this.state;
+    if (this.special && this.specialZone) {
+      const sp = this.special;
+      const zone = this.specialZone;
+      let text = '';
+      let mode: 'ready' | 'crash' = 'ready';
+      if (sp.status === 'crashed') {
+        text = 'Chute ! Appuie sur Saut pour repartir';
+        mode = 'crash';
+      } else if (sp.status === 'ready') {
+        const readyText: Record<SpecialKind, string> = {
+          wingsuit: 'Pousse vers l’avant pour sauter dans le vide',
+          paraglider: 'Pousse vers l’avant pour décoller',
+          snowmobile: 'Pousse vers l’avant pour démarrer',
+          mountainbike: 'Pédale vers l’avant pour t’élancer',
+          iceskate: 'Pousse vers l’avant pour t’élancer sur la glace',
+          alpinism: 'Pousse vers l’avant face à la paroi pour grimper',
+        };
+        text = readyText[sp.kind];
+      } else if (sp.status === 'active') {
+        if (sp.kind === 'alpinism') {
+          if (sp.stamina < 0.3) text = 'Endurance basse : freine pour te reposer';
+          else {
+            const hold = zone.holds?.[Math.min(sp.climbIndex, (zone.holds?.length ?? 1) - 1)];
+            if (hold?.side === 1) text = 'Prise à droite : incline à droite + avant';
+            else if (hold?.side === -1) text = 'Prise à gauche : incline à gauche + avant';
+            else text = 'Prise au centre : pousse vers l’avant';
+          }
+        } else if (sp.kind === 'wingsuit') {
+          text = 'Avant : plonger · Frein : freiner · Vise les anneaux';
+        } else if (sp.kind === 'paraglider') {
+          text = 'Frein : descendre · Vire pour spiraler au-dessus de la cible';
+        } else if (sp.kind === 'iceskate') {
+          text = 'Pousse pour accélérer · Frein pour l’arrêt hockey';
+        } else {
+          text = 'Suis les balises · Frein pour ralentir';
+        }
+      }
+      if (text !== this.lastPrompt) {
+        this.lastPrompt = text;
+        this.ui.setPrompt(text, text !== '', mode);
+      }
+      this.ui.setLiftPrompt(null);
+      return;
+    }
     let text = '';
     let mode: 'ready' | 'crash' = 'ready';
     let liftButton: string | null = null;
@@ -987,6 +1800,7 @@ export class Game {
     this.ui.setLiftPrompt(null);
     this.mapView.setPlayer(this.state.x, this.state.z, this.state.yaw);
     this.mapView.setGps(this.gps);
+    this.mapView.setDiscoveredZones([...this.progress.data.collection.zones]);
     this.mapView.open();
   }
 
@@ -1022,6 +1836,43 @@ export class Game {
     this.ridingLift = null;
     this.rig.root.visible = true;
 
+    // Téléportation dans une zone dédiée (calque Zones de la carte).
+    if (t.zoneId) {
+      const zone = ZONE_BY_ID[t.zoneId];
+      if (zone) {
+        this.activeActivity = null;
+        this.lastActivityId = null;
+        this.gps = null;
+        this.mapView.setGps(null);
+        this.ui.setState('playing');
+        this.input.setActive(true);
+        if (isSpecialDiscipline(zone.discipline) && isSpecialKind(zone.discipline)) {
+          this.enterSpecialZone(zone);
+          this.ui.showToast(`Téléporté : ${zone.name}`, '', 1900);
+        } else {
+          this.leaveSpecial();
+          this.applyDiscipline(zone.discipline);
+          this.currentTrail = this.domain.trailById[COMBE_ID];
+          this.domainScene.setCurrentTrail(this.currentTrail);
+          this.physics.setFinishEnabled(false);
+          this.resetSkierAt(zone.start.x, zone.start.z, zone.start.yaw);
+          const zrep = this.progress.discoverZone(zone.id);
+          if (zrep.xpGained > 0) this.handleProgress(zrep, `Zone découverte : ${zone.name} · +40 XP`);
+          else this.checkMilestones();
+          this.ui.showToast(`Téléporté : ${zone.name}`, '', 1900);
+        }
+        this.syncAudioScene(true);
+        this.lastFrame = performance.now();
+        this.updateHud();
+        this.updatePrompt();
+        return;
+      }
+    }
+
+    this.activeActivity = null;
+    this.lastActivityId = null;
+    this.leaveSpecial();
+    if (isSpecialDiscipline(this.disciplineId)) this.applyDiscipline('alpine');
     const s = this.state;
     const trail: Trail | null = t.trailId ? this.domain.trailById[t.trailId] ?? null : null;
     let yaw = t.yaw ?? 0;
@@ -1081,7 +1932,12 @@ export class Game {
   startRun(): void {
     if (this.ui.getState() !== 'menu') return;
     void this.audio.start();
+    this.leaveSpecial();
+    if (isSpecialDiscipline(this.disciplineId)) this.applyDiscipline('alpine');
+    this.activeActivity = null;
+    this.lastActivityId = null;
     this.resetToCombe(false);
+    this.syncAudioScene(true);
     this.input.setActive(true);
     this.cameraRig.setContext('play', this.state);
     this.ui.setState('playing');
@@ -1122,6 +1978,10 @@ export class Game {
     const st = this.ui.getState();
     if (st !== 'paused' && st !== 'finished' && st !== 'playing') return;
     void this.audio.start();
+    if (this.activeActivity) {
+      this.startActivity(this.activeActivity.def.id);
+      return;
+    }
     this.resetToCombe(true);
     this.input.setActive(true);
     this.ui.setState('playing');
@@ -1140,6 +2000,10 @@ export class Game {
     this.rig.root.visible = true;
     this.clearGps();
     this.powder.reset();
+    this.activeActivity = null;
+    this.lastActivityId = null;
+    this.leaveSpecial();
+    if (isSpecialDiscipline(this.disciplineId)) this.applyDiscipline('alpine');
     this.resetToCombe(false);
     this.lastPrompt = '';
     this.ui.setPrompt('', false);
@@ -1153,6 +2017,24 @@ export class Game {
   continueFree(): void {
     if (this.ui.getState() !== 'finished') return;
     void this.audio.start();
+    if (this.activeActivity) {
+      this.activeActivity = null;
+      if (this.special && this.specialZone) {
+        resetSportState(this.special, this.specialZone);
+        this.accumulator = 0;
+        this.pendingJump = false;
+        this.syncStateFromSpecial();
+        this.cameraRig.snap(this.state, 'play');
+        this.input.setActive(true);
+        this.ui.setState('playing');
+        this.ui.showToast('Balade libre dans la zone', '', 1900);
+        this.lastPrompt = '';
+        this.updateHud();
+        this.updatePrompt();
+        this.lastFrame = performance.now();
+        return;
+      }
+    }
     const s = this.state;
     s.finished = true;
     s.status = 'skiing';
@@ -1186,17 +2068,59 @@ export class Game {
   }
 
   cycleDiscipline(): void {
-    this.setDiscipline(nextDiscipline(this.disciplineId));
+    let blockedMsg = '';
+    for (let i = 0; i < DISCIPLINE_ORDER.length; i++) {
+      this.tCursor = nextDiscipline(this.tCursor);
+      const cand = this.tCursor;
+      if (isSpecialDiscipline(cand)) {
+        const zone = zoneForDiscipline(cand);
+        const ok = zone !== null && (this.specialZone?.id === zone.id || canUseDiscipline(cand, this.state.x, this.state.z));
+        if (!ok) {
+          if (!blockedMsg && zone) blockedMsg = `${DISCIPLINES[cand].icon} ${DISCIPLINES[cand].label} : zone dédiée « ${zone.name} » sur la carte (M)`;
+          continue;
+        }
+      }
+      this.setDiscipline(cand, !blockedMsg);
+      if (blockedMsg) this.ui.showToast(blockedMsg, '', 2400);
+      return;
+    }
+    if (blockedMsg) this.ui.showToast(blockedMsg, '', 2400);
   }
 
   setDiscipline(id: DisciplineId, announce = true): void {
-    this.disciplineId = id;
-    this.physics.setDiscipline(id);
     const spec = DISCIPLINES[id];
-    this.rig.setEquipment(spec.equipment, this.progress.cosmeticState());
-    this.ui.setPauseDiscipline(id);
-    const report = this.progress.tryDiscipline(id);
+    if (isSpecialDiscipline(id)) {
+      const zone = zoneForDiscipline(id);
+      if (!zone || !isSpecialKind(zone.discipline)) {
+        this.ui.showToast(`${spec.icon} ${spec.label} : aucune zone dédiée`, '', 2200);
+        return;
+      }
+      const usable = this.specialZone?.id === zone.id || canUseDiscipline(id, this.state.x, this.state.z);
+      if (!usable) {
+        this.ui.showToast(`${spec.icon} ${spec.label} : zone dédiée « ${zone.name} » sur la carte (M)`, '', 2600);
+        return;
+      }
+      if (this.activeActivity && !this.activeActivity.done) this.activeActivity = null;
+      this.enterSpecialZone(zone);
+      this.cameraRig.snap(this.state, 'play');
+      if (announce) this.ui.showToast(`${spec.icon} ${spec.label} sélectionné`, '', 1600);
+      if (this.ui.getState() === 'playing') {
+        this.updateHud();
+        this.updatePrompt();
+      }
+      return;
+    }
+    const wasSpecial = this.special !== null;
+    this.activeActivity = null;
+    this.leaveSpecial();
+    this.applyDiscipline(id);
+    if (wasSpecial) {
+      this.resetToCombe(false);
+      this.cameraRig.snap(this.state, 'play');
+      this.lastPrompt = '';
+    }
     if (announce) this.ui.showToast(`${spec.icon} ${spec.label} sélectionné`, '', 1600);
+    const report = this.progress.tryDiscipline(id);
     this.handleProgress(report);
     if (this.ui.getState() === 'playing') this.updateHud();
   }
@@ -1211,6 +2135,10 @@ export class Game {
 
   handleTouchRecover(): void {
     if (this.ui.getState() !== 'playing') return;
+    if (this.special) {
+      if (this.special.status === 'crashed' && !this.activeActivity) this.recoverSpecial();
+      return;
+    }
     if (this.state.status === 'crashed') this.input.press('jump');
     else this.input.press('reset');
   }
@@ -1248,6 +2176,12 @@ export class Game {
     this.ui.renderSettings(this.progress, this.qualityForced);
   }
 
+  setSettingVolume(key: 'audioMaster' | 'musicVolume' | 'ambienceVolume' | 'sfxVolume', value: number): void {
+    this.progress.updateSettings({ [key]: value });
+    this.syncAudioMixer();
+    this.ui.renderSettings(this.progress, this.qualityForced);
+  }
+
   toggleSetting(key: 'joystickRight' | 'cameraShake' | 'showHints'): void {
     const next = !this.progress.data.settings[key];
     this.progress.updateSettings({ [key]: next });
@@ -1264,9 +2198,13 @@ export class Game {
 
   resetSave(): void {
     this.progress.resetProgress();
-    this.disciplineId = 'alpine';
-    this.physics.setDiscipline('alpine');
+    this.activeActivity = null;
+    this.lastActivityId = null;
+    this.leaveSpecial();
+    this.applyDiscipline('alpine');
     this.applyCosmetics();
+    this.syncAudioMixer();
+    this.mapView.setDiscoveredZones([]);
     this.ui.refreshProgress(this.progress, this.domain);
     this.ui.renderSettings(this.progress, this.qualityForced);
     this.ui.setPauseDiscipline('alpine');
@@ -1304,6 +2242,8 @@ export class Game {
   private resetToCombe(announce: boolean): void {
     this.ridingLift = null;
     this.rig.root.visible = true;
+    this.activeActivity = null;
+    this.lastActivityId = null;
     this.currentTrail = this.domain.trailById[COMBE_ID];
     this.domainScene.setCurrentTrail(this.currentTrail);
     this.physics.setFinishEnabled(true);
@@ -1351,6 +2291,10 @@ export class Game {
   private manualReset(): void {
     const s = this.state;
     if (s.status === 'ready' || this.ui.getState() !== 'playing') return;
+    if (this.special) {
+      this.recoverSpecial();
+      return;
+    }
     const wasCrashed = s.status === 'crashed';
     this.respawnOnCurrentTrail();
     this.pendingJump = false;

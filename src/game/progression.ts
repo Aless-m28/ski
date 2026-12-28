@@ -4,6 +4,22 @@
  */
 import type { Difficulty, Lift } from './domain';
 import { isDisciplineId, type DisciplineId } from './disciplines';
+import {
+  ACTIVITIES,
+  COLLECTION_MILESTONES,
+  MEDAL_ORDER,
+  SERIES,
+  betterMedal,
+  medalFor,
+  milestoneDone,
+  seriesDone,
+  type ActivityDef,
+  type ActivityResult,
+  type CollectionMilestone,
+  type Medal,
+  type MilestoneCounts,
+  type SeriesObjective,
+} from './activities';
 
 export const SAVE_KEY = 'alpine.valmont.save.v2';
 export const LEGACY_BEST_KEY = 'alpine.valmont.best';
@@ -22,6 +38,37 @@ export interface SettingsData {
   cameraShake: boolean;
   /** Affiche les aides clavier à l'écran. */
   showHints: boolean;
+  /** Mixage audio (0..1). */
+  audioMaster: number;
+  musicVolume: number;
+  ambienceVolume: number;
+  sfxVolume: number;
+}
+
+export interface ActivitySave {
+  time: number;
+  score: number;
+  medal: Medal | null;
+  completed: boolean;
+  at: number;
+}
+
+export interface ActivityReport extends ProgressReport {
+  activityId: string;
+  medal: Medal | null;
+  newMedal: boolean;
+  bestTime: number;
+  bestScore: number;
+  firstCompletion: boolean;
+  seriesCompleted: SeriesObjective[];
+}
+
+export interface MilestoneReport {
+  milestones: CollectionMilestone[];
+  xpGained: number;
+  creditsGained: number;
+  levelBefore: number;
+  levelAfter: number;
 }
 
 export interface RecordEntry {
@@ -112,8 +159,12 @@ export interface SaveData {
     lifts: string[];
     summits: string[];
     stations: string[];
+    zones: string[];
   };
   records: Record<string, RecordEntry>;
+  activities: Record<string, ActivitySave>;
+  seriesDone: string[];
+  collectionRewards: string[];
   challenges: Record<string, boolean>;
   unlocks: string[];
   stats: StatsData;
@@ -128,7 +179,17 @@ export interface StorageLike {
 }
 
 export function defaultSettings(): SettingsData {
-  return { quality: 'auto', sensitivity: 1, joystickRight: false, cameraShake: true, showHints: true };
+  return {
+    quality: 'auto',
+    sensitivity: 1,
+    joystickRight: false,
+    cameraShake: true,
+    showHints: true,
+    audioMaster: 0.8,
+    musicVolume: 0.55,
+    ambienceVolume: 0.65,
+    sfxVolume: 0.85,
+  };
 }
 
 export function defaultSave(): SaveData {
@@ -137,8 +198,11 @@ export function defaultSave(): SaveData {
     xp: 0,
     credits: 0,
     disciplinesTried: [],
-    collection: { trails: [], lifts: [], summits: [], stations: [] },
+    collection: { trails: [], lifts: [], summits: [], stations: [], zones: [] },
     records: {},
+    activities: {},
+    seriesDone: [],
+    collectionRewards: [],
     challenges: {},
     unlocks: [],
     stats: {
@@ -223,7 +287,7 @@ function emptyReport(save: SaveData): ProgressReport {
   };
 }
 
-function finishReport(save: SaveData, report: ProgressReport): ProgressReport {
+function finishReport<T extends ProgressReport>(save: SaveData, report: T): T {
   report.levelAfter = levelFromXp(save.xp);
   return report;
 }
@@ -261,7 +325,24 @@ export class Progression {
           const col = parsed.collection;
           if (col && typeof col === 'object') {
             const arr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
-            base.collection = { trails: arr(col.trails), lifts: arr(col.lifts), summits: arr(col.summits), stations: arr(col.stations) };
+            base.collection = { trails: arr(col.trails), lifts: arr(col.lifts), summits: arr(col.summits), stations: arr(col.stations), zones: arr(col.zones) };
+          }
+          base.collectionRewards = Array.isArray(parsed.collectionRewards) ? parsed.collectionRewards.filter((x): x is string => typeof x === 'string') : [];
+          base.seriesDone = Array.isArray(parsed.seriesDone) ? parsed.seriesDone.filter((x): x is string => typeof x === 'string') : [];
+          if (parsed.activities && typeof parsed.activities === 'object') {
+            for (const [id, raw] of Object.entries(parsed.activities)) {
+              if (!raw || typeof raw !== 'object') continue;
+              const a = raw as Partial<ActivitySave>;
+              if (!Number.isFinite(a.time) || !Number.isFinite(a.score)) continue;
+              const m = a.medal === 'bronze' || a.medal === 'silver' || a.medal === 'gold' ? a.medal : null;
+              base.activities[id] = {
+                time: Math.max(0.01, Number(a.time)),
+                score: Number(a.score),
+                medal: m,
+                completed: a.completed === true,
+                at: Number.isFinite(a.at) ? Number(a.at) : Date.now(),
+              };
+            }
           }
           if (parsed.records && typeof parsed.records === 'object') {
             for (const [id, rec] of Object.entries(parsed.records)) {
@@ -303,6 +384,10 @@ export class Progression {
               joystickRight: st.joystickRight === true,
               cameraShake: st.cameraShake !== false,
               showHints: st.showHints !== false,
+              audioMaster: Number.isFinite(st.audioMaster) ? Math.max(0, Math.min(1, Number(st.audioMaster))) : 0.8,
+              musicVolume: Number.isFinite(st.musicVolume) ? Math.max(0, Math.min(1, Number(st.musicVolume))) : 0.55,
+              ambienceVolume: Number.isFinite(st.ambienceVolume) ? Math.max(0, Math.min(1, Number(st.ambienceVolume))) : 0.65,
+              sfxVolume: Number.isFinite(st.sfxVolume) ? Math.max(0, Math.min(1, Number(st.sfxVolume))) : 0.85,
             };
           }
           if (isDisciplineId(parsed.lastDiscipline)) base.lastDiscipline = parsed.lastDiscipline;
@@ -594,6 +679,138 @@ export class Progression {
     return this.data.records[trailId]?.time ?? null;
   }
 
+  // ── Activités, médailles, séries, classements locaux ─────────────────────
+
+  activityRecord(id: string): ActivitySave | null {
+    return this.data.activities[id] ?? null;
+  }
+
+  disciplineStats(id: DisciplineId): { completed: number; total: number; bestMedal: Medal | null } {
+    const defs = ACTIVITIES.filter((a) => a.discipline === id);
+    let completed = 0;
+    let bestMedal: Medal | null = null;
+    for (const def of defs) {
+      const rec = this.data.activities[def.id];
+      if (rec?.completed) completed += 1;
+      if (rec?.medal) bestMedal = betterMedal(bestMedal, rec.medal);
+    }
+    return { completed, total: defs.length, bestMedal };
+  }
+
+  medalCount(): number {
+    return Object.values(this.data.activities).filter((a) => a.medal !== null && a.completed).length;
+  }
+
+  /** Enregistre un résultat d'activité : record, médaille, récompense, séries. */
+  completeActivity(def: ActivityDef, result: ActivityResult, now: number = Date.now()): ActivityReport {
+    const d = this.data;
+    const report: ActivityReport = {
+      ...emptyReport(d),
+      activityId: def.id,
+      medal: null,
+      newMedal: false,
+      bestTime: 0,
+      bestScore: 0,
+      firstCompletion: false,
+      seriesCompleted: [],
+    };
+    const prev = d.activities[def.id];
+    const first = !prev?.completed;
+    const medal = medalFor(def, result);
+    report.previousBest = prev && prev.completed ? (def.lowerIsBetter ? prev.time : prev.score) : null;
+
+    if (result.completed) {
+      const previousMedal = prev?.medal ?? null;
+      const time = prev?.completed ? Math.min(prev.time, result.time) : result.time;
+      const score = prev?.completed ? Math.max(prev.score, result.score) : result.score;
+      const isRecord = !prev?.completed || (def.lowerIsBetter ? result.time < prev.time - 0.01 : result.score > prev.score + 0.0001);
+      d.activities[def.id] = {
+        time: Math.round(time * 100) / 100,
+        score: Math.round(score * 1000) / 1000,
+        medal: betterMedal(previousMedal, medal),
+        completed: true,
+        at: now,
+      };
+      report.isRecord = isRecord;
+      report.medal = medal;
+      report.bestTime = d.activities[def.id].time;
+      report.bestScore = d.activities[def.id].score;
+      report.firstCompletion = first;
+      report.newMedal = medal !== null && MEDAL_ORDER[medal] > (previousMedal ? MEDAL_ORDER[previousMedal] : 0);
+      if (first) {
+        report.xpGained += def.rewardXp;
+        report.creditsGained += def.rewardCredits;
+        this.addXp(def.rewardXp);
+        this.addCredits(def.rewardCredits);
+      } else if (report.newMedal) {
+        const xp = Math.max(20, Math.round(def.rewardXp * 0.2));
+        const cr = Math.max(10, Math.round(def.rewardCredits * 0.2));
+        report.xpGained += xp;
+        report.creditsGained += cr;
+        this.addXp(xp);
+        this.addCredits(cr);
+      } else if (isRecord) {
+        report.xpGained += 20;
+        report.creditsGained += 10;
+        this.addXp(20);
+        this.addCredits(10);
+      }
+    }
+
+    // Séries d'objectifs par discipline.
+    for (const s of SERIES) {
+      if (d.seriesDone.includes(s.id)) continue;
+      if (seriesDone(s, this.disciplineStats(s.discipline))) {
+        d.seriesDone.push(s.id);
+        report.seriesCompleted.push(s);
+        report.xpGained += s.rewardXp;
+        report.creditsGained += s.rewardCredits;
+        this.addXp(s.rewardXp);
+        this.addCredits(s.rewardCredits);
+      }
+    }
+    report.completed = this.checkChallenges();
+    this.save();
+    return finishReport(d, report);
+  }
+
+  discoverZone(id: string): ProgressReport {
+    const report = emptyReport(this.data);
+    if (!this.data.collection.zones.includes(id)) {
+      this.data.collection.zones.push(id);
+      report.xpGained += 40;
+      report.creditsGained += 20;
+      this.addXp(40);
+      this.addCredits(20);
+    }
+    report.completed = this.checkChallenges();
+    this.save();
+    return finishReport(this.data, report);
+  }
+
+  /** Récompenses de collection (pistes, remontées, sommets, zones, médailles). */
+  checkCollectionRewards(counts: MilestoneCounts): MilestoneReport {
+    const d = this.data;
+    const levelBefore = this.level;
+    const milestones: CollectionMilestone[] = [];
+    let xp = 0;
+    let credits = 0;
+    for (const m of COLLECTION_MILESTONES) {
+      if (d.collectionRewards.includes(m.id)) continue;
+      if (!milestoneDone(m, counts)) continue;
+      d.collectionRewards.push(m.id);
+      milestones.push(m);
+      xp += m.rewardXp;
+      credits += m.rewardCredits;
+    }
+    if (milestones.length > 0) {
+      this.addXp(xp);
+      this.addCredits(credits);
+      this.save();
+    }
+    return { milestones, xpGained: xp, creditsGained: credits, levelBefore, levelAfter: this.level };
+  }
+
   // ── Déblocages ────────────────────────────────────────────────────────────
 
   owns(id: string): boolean {
@@ -633,6 +850,11 @@ export class Progression {
     const next = { ...this.data.settings, ...partial };
     next.sensitivity = Math.max(0.5, Math.min(1.5, Number.isFinite(next.sensitivity) ? next.sensitivity : 1));
     next.quality = next.quality === 'low' || next.quality === 'medium' || next.quality === 'high' || next.quality === 'auto' ? next.quality : 'auto';
+    const vol = (v: unknown, fb: number): number => (Number.isFinite(v) ? Math.max(0, Math.min(1, Number(v))) : fb);
+    next.audioMaster = vol(next.audioMaster, 0.8);
+    next.musicVolume = vol(next.musicVolume, 0.55);
+    next.ambienceVolume = vol(next.ambienceVolume, 0.65);
+    next.sfxVolume = vol(next.sfxVolume, 0.85);
     this.data.settings = next;
     this.save();
   }

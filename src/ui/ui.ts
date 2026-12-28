@@ -4,8 +4,19 @@ import { drawMinimap } from '../game/minimap';
 import { clamp } from '../game/terrain';
 import { formatGameTime, WEATHERS, type WeatherKind } from '../game/weather';
 import { DIFFICULTIES, type Difficulty, type DomainData } from '../game/domain';
-import type { DisciplineId } from '../game/disciplines';
+import { DISCIPLINES, DISCIPLINE_ORDER, type DisciplineId } from '../game/disciplines';
 import { CHALLENGES, UNLOCKS, type GraphicsPreset, type Progression, type QualityTier } from '../game/progression';
+import {
+  ACTIVITIES,
+  COLLECTION_MILESTONES,
+  MEDAL_ICON,
+  MEDAL_LABEL,
+  PLAY_TIME_ESTIMATE,
+  SERIES,
+  localLeaderboard,
+  type ActivityDef,
+  type Medal,
+} from '../game/activities';
 
 export type UiState = 'loading' | 'menu' | 'playing' | 'paused' | 'finished';
 
@@ -34,6 +45,36 @@ export interface UiHandlers {
   onToggleSetting: (key: 'joystickRight' | 'cameraShake' | 'showHints') => void;
   onBuyUnlock: (id: string) => void;
   onResetSave: () => void;
+  onStartActivity: (id: string) => void;
+  onSettingVolume: (key: AudioSettingKey, value: number) => void;
+}
+
+export type AudioSettingKey = 'audioMaster' | 'musicVolume' | 'ambienceVolume' | 'sfxVolume';
+
+export interface HudActivity {
+  name: string;
+  icon: string;
+  progressText: string;
+  timeText: string;
+  progress: number;
+  urgent: boolean;
+}
+
+export interface FinishActivityData {
+  def: ActivityDef;
+  success: boolean;
+  reason?: string;
+  time: number;
+  score: number;
+  bestTime: number | null;
+  bestScore: number | null;
+  previousBest: number | null;
+  medal: Medal | null;
+  isRecord: boolean;
+  newMedal: boolean;
+  firstCompletion: boolean;
+  rank: number | null;
+  rewards: string[];
 }
 
 export interface HudGps {
@@ -65,6 +106,7 @@ export interface HudData {
   xp?: number;
   credits?: number;
   gps?: HudGps | null;
+  activity?: HudActivity | null;
 }
 
 export interface MapState {
@@ -93,6 +135,20 @@ function difficultyLabel(diff: Difficulty): string {
   return `Piste ${DIFFICULTIES[diff].label.toLowerCase()}`;
 }
 
+function scoreLabel(def: ActivityDef, score: number): string {
+  if (def.kind === 'landing') return `${Math.round(score * 100)} %`;
+  if (def.kind === 'speed') return `${Math.round(score)} km/h`;
+  return `${Math.round(score * 100)} %`;
+}
+
+function activityValue(def: ActivityDef, time: number, score: number): string {
+  return def.lowerIsBetter ? formatTime(time) : scoreLabel(def, score);
+}
+
+function ordinal(rank: number): string {
+  return rank === 1 ? '1er' : `${rank}e`;
+}
+
 export class GameUI {
   private state: UiState = 'loading';
   private toastTimer = 0;
@@ -115,6 +171,7 @@ export class GameUI {
     credits: -1,
     gps: '',
     gpsAngle: '',
+    activity: '',
   };
   private soundOn = true;
   private recoverMode = false;
@@ -216,6 +273,12 @@ export class GameUI {
     }
     const sens = el<HTMLInputElement>('setting-sensitivity');
     sens.addEventListener('input', () => this.handlers.onSettingSensitivity(Number(sens.value)));
+    for (const slider of this.settingsOverlay.querySelectorAll<HTMLInputElement>('[data-volume]')) {
+      slider.addEventListener('input', () => {
+        const key = slider.dataset.volume as AudioSettingKey | undefined;
+        if (key) this.handlers.onSettingVolume(key, Number(slider.value));
+      });
+    }
     for (const key of ['joystickRight', 'cameraShake', 'showHints'] as const) {
       const id = key === 'joystickRight' ? 'setting-joystick-right' : key === 'cameraShake' ? 'setting-camera-shake' : 'setting-show-hints';
       click(id, () => this.handlers.onToggleSetting(key));
@@ -236,6 +299,14 @@ export class GameUI {
     }
     const timeSlider = el<HTMLInputElement>('pause-time-slider');
     timeSlider.addEventListener('input', () => this.handlers.onSetTime(Number(timeSlider.value)));
+
+    // Lancement d'une activité depuis le profil.
+    this.progressOverlay.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-activity]');
+      if (!target || target.disabled) return;
+      const id = target.dataset.activity;
+      if (id) this.handlers.onStartActivity(id);
+    });
 
     // Déblocages (délégation d'évènements).
     el('progress-unlocks').addEventListener('click', (e) => {
@@ -467,6 +538,95 @@ export class GameUI {
     el('progress-col-lifts').textContent = `${d.collection.lifts.length} / ${domain.lifts.length}`;
     el('progress-col-summits').textContent = `${d.collection.summits.length} / ${domain.summits.length}`;
     el('progress-col-stations').textContent = `${d.collection.stations.length} / ${domain.stations.length}`;
+    el('progress-col-zones').textContent = `${d.collection.zones.length} / 7`;
+    el('progress-col-medals').textContent = `${progress.medalCount()} / ${ACTIVITIES.length}`;
+
+    // Exploration par massif.
+    const exploration = domain.sectors
+      .map((sector) => {
+        const trails = domain.trails.filter((t) => t.sectorId === sector.id);
+        const done = trails.filter((t) => d.collection.trails.includes(t.id)).length;
+        const summits = domain.summits.filter((s) => s.sectorId === sector.id);
+        const sDone = summits.filter((s) => d.collection.summits.includes(s.id)).length;
+        const ratio = trails.length > 0 ? done / trails.length : 0;
+        return `<div class="explore-row">
+          <div class="explore-head"><b style="color:${sector.color}">${escapeHtml(sector.name)}</b><span>${done} / ${trails.length} pistes · ${sDone} / ${summits.length} sommets</span></div>
+          <div class="explore-bar"><i style="width:${Math.round(ratio * 100)}%;background:${sector.color}"></i></div>
+        </div>`;
+      })
+      .join('');
+    el('progress-exploration').innerHTML = exploration;
+
+    // Séries d'objectifs par discipline.
+    const seriesHtml = DISCIPLINE_ORDER.map((id) => {
+      const spec = DISCIPLINES[id];
+      const items = SERIES.filter((s) => s.discipline === id);
+      const doneCount = items.filter((s) => d.seriesDone.includes(s.id)).length;
+      const rows = items
+        .map((s) => {
+          const done = d.seriesDone.includes(s.id);
+          return `<div class="series-item${done ? ' done' : ''}">
+            <span class="series-dot">${done ? '✓' : s.tier}</span>
+            <span class="series-body"><b>${escapeHtml(s.title)}</b><small>${escapeHtml(s.description)} · +${s.rewardXp} XP, ◆ ${s.rewardCredits}</small></span>
+          </div>`;
+        })
+        .join('');
+      return `<div class="series-group">
+        <div class="series-head"><span>${spec.icon} ${escapeHtml(spec.label)}</span><b>${doneCount} / ${items.length}</b></div>
+        ${rows}
+      </div>`;
+    }).join('');
+    el('progress-series').innerHTML = seriesHtml;
+
+    // Activités : lancement, records, médailles, classement local.
+    const activitiesHtml = DISCIPLINE_ORDER.map((id) => {
+      const spec = DISCIPLINES[id];
+      const defs = ACTIVITIES.filter((a) => a.discipline === id);
+      const rows = defs
+        .map((def) => {
+          const rec = progress.activityRecord(def.id);
+          const done = rec?.completed === true;
+          const best = done ? activityValue(def, rec!.time, rec!.score) : '—';
+          const medalHtml = rec?.medal ? `<span class="act-medal medal-${rec.medal}">${MEDAL_ICON[rec.medal]} ${MEDAL_LABEL[rec.medal]}</span>` : '';
+          const lb = localLeaderboard(def, done ? { time: rec!.time, score: rec!.score, completed: true } : null);
+          const lbRows = lb.entries
+            .map((e, i) => `<li class="${e.isPlayer ? 'me' : ''}"><span>${i + 1}. ${escapeHtml(e.name)}</span><b>${e.isPlayer ? def.lowerIsBetter ? formatTime(e.value) : scoreLabel(def, e.value) : def.lowerIsBetter ? formatTime(e.value) : scoreLabel(def, e.value)}</b></li>`)
+            .join('');
+          const rankTxt = lb.rank ? ` · ${ordinal(lb.rank)} / ${lb.entries.length}` : '';
+          return `<div class="act-row${done ? ' done' : ''}">
+            <div class="act-icon">${def.icon}</div>
+            <div class="act-body">
+              <b>${escapeHtml(def.name)}</b>
+              <span>${escapeHtml(def.objective)}</span>
+              <div class="act-meta">
+                <span>Record : <b>${best}</b></span>
+                ${medalHtml}
+                <span class="act-rank">Rang local${rankTxt}</span>
+              </div>
+              <details class="lb-details">
+                <summary>Classement local (${lb.entries.length} participants)</summary>
+                <ol>${lbRows}</ol>
+              </details>
+            </div>
+            <button class="btn ${done ? 'btn-glass' : 'btn-primary'} btn-mini act-go" type="button" data-activity="${def.id}">${done ? 'Refaire' : 'Lancer'}</button>
+          </div>`;
+        })
+        .join('');
+      return `<div class="act-group"><div class="act-group-head"><span>${spec.icon} ${escapeHtml(spec.label)}</span><em>${defs.length} activité${defs.length > 1 ? 's' : ''}</em></div>${rows}</div>`;
+    }).join('');
+    el('progress-activities').innerHTML = activitiesHtml;
+
+    // Récompenses de collection.
+    el('progress-milestones').innerHTML = COLLECTION_MILESTONES.map((m) => {
+      const done = d.collectionRewards.includes(m.id);
+      return `<div class="milestone-row${done ? ' done' : ''}">
+        <span class="milestone-mark">${done ? '✓' : '◇'}</span>
+        <div><b>${escapeHtml(m.title)}</b><span>${escapeHtml(m.description)}</span></div>
+        <em>+${m.rewardXp} XP · ◆ ${m.rewardCredits}</em>
+      </div>`;
+    }).join('');
+    el('progress-playtime').textContent =
+      `Durée réelle estimée — activités une fois : ${PLAY_TIME_ESTIMATE.activitiesOnce} · tous les or : ${PLAY_TIME_ESTIMATE.allMedalsGold} · collection complète : ${PLAY_TIME_ESTIMATE.fullCollection}. ${PLAY_TIME_ESTIMATE.note}`;
 
     const challenges = CHALLENGES.map((def) => {
       const p = progress.challengeProgress(def);
@@ -547,6 +707,14 @@ export class GameUI {
     setToggle('setting-joystick-right', s.joystickRight);
     setToggle('setting-camera-shake', s.cameraShake);
     setToggle('setting-show-hints', s.showHints);
+    for (const slider of this.settingsOverlay.querySelectorAll<HTMLInputElement>('[data-volume]')) {
+      const key = slider.dataset.volume as AudioSettingKey | undefined;
+      if (!key) continue;
+      const value = s[key];
+      if (document.activeElement !== slider) slider.value = String(value);
+      const out = el(`setting-${key}-value`);
+      out.textContent = `${Math.round(value * 100)} %`;
+    }
     document.body.classList.toggle('joystick-right', s.joystickRight);
     document.body.classList.toggle('hide-hints', !s.showHints);
   }
@@ -755,6 +923,27 @@ export class GameUI {
       el('hud-gps-chip').classList.add('hidden');
     }
 
+    const act = d.activity ?? null;
+    const actBox = el('hud-activity');
+    if (!act) {
+      if (this.lastHud.activity !== '') {
+        this.lastHud.activity = '';
+        actBox.classList.add('hidden');
+      }
+    } else {
+      const key = `${act.icon}|${act.name}|${act.progressText}|${act.timeText}|${act.urgent}`;
+      if (key !== this.lastHud.activity) {
+        this.lastHud.activity = key;
+        actBox.classList.remove('hidden');
+        actBox.classList.toggle('urgent', act.urgent);
+        el('hud-activity-icon').textContent = act.icon;
+        el('hud-activity-name').textContent = act.name;
+        el('hud-activity-task').textContent = act.progressText;
+        el('hud-activity-time').textContent = act.timeText;
+        el('hud-activity-bar').style.width = `${Math.round(clamp(act.progress, 0, 1) * 100)}%`;
+      }
+    }
+
     this.setCrashState(d.crashed);
   }
 
@@ -806,8 +995,71 @@ export class GameUI {
     el('pause-crashes').textContent = String(crashes);
   }
 
+  private resetFinishLayout(): void {
+    el('finish-time-label').textContent = 'TEMPS';
+    el('finish-s1-label').textContent = 'VITESSE MAX';
+    el('finish-s2-label').textContent = 'CHUTES';
+    el('finish-s3-label').textContent = 'MEILLEUR TEMPS';
+    const badge = el('finish-medal-badge');
+    badge.className = 'finish-medal';
+    badge.innerHTML =
+      '<svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="21" stroke="currentColor" stroke-width="2.5"/><path d="m15 25 6 6 12-14" stroke="#ff7a3d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const box = el('finish-activity');
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    el('finish-title').textContent = 'Belle descente.';
+    el('btn-replay').textContent = 'Refaire la descente';
+    el('btn-finish-continue').textContent = 'Continuer en libre';
+  }
+
   setFinishTrail(trailName: string, difficulty: Difficulty): void {
+    this.resetFinishLayout();
     el('finish-trail-label').textContent = `ARRIVÉE · ${trailName.toUpperCase()} · ${difficultyLabel(difficulty).toUpperCase()}`;
+  }
+
+  setFinishActivity(data: FinishActivityData): void {
+    this.resetFinishLayout();
+    const def = data.def;
+    const success = data.success;
+    el('finish-trail-label').textContent = `${success ? 'DÉFI RÉUSSI' : 'DÉFI ÉCHOUÉ'} · ${def.name.toUpperCase()}`;
+    const title = !success
+      ? 'Défi non réussi'
+      : data.medal === 'gold'
+        ? 'Médaille d’or !'
+        : data.medal === 'silver'
+          ? 'Médaille d’argent'
+          : data.medal === 'bronze'
+            ? 'Médaille de bronze'
+            : 'Défi réussi !';
+    el('finish-title').textContent = title;
+    const badge = el('finish-medal-badge');
+    badge.className = `finish-medal ${data.medal ? `medal-${data.medal}` : success ? 'medal-done' : 'medal-fail'}`;
+    badge.innerHTML = `<span>${data.medal ? MEDAL_ICON[data.medal] : success ? '✓' : '✕'}</span>`;
+    el('finish-time-label').textContent = def.lowerIsBetter ? 'TEMPS' : def.kind === 'landing' ? 'PRÉCISION' : 'VITESSE MAX';
+    el('finish-s1-label').textContent = 'MÉDAILLE';
+    el('finish-s2-label').textContent = def.lowerIsBetter ? 'MEILLEUR TEMPS' : def.kind === 'landing' ? 'MEILLEURE PRÉCISION' : 'MEILLEURE VITESSE';
+    el('finish-s3-label').textContent = 'RANG LOCAL';
+    el('finish-time').textContent = def.lowerIsBetter ? formatTime(data.time) : scoreLabel(def, data.score);
+    el('finish-max').textContent = success ? (data.medal ? `${MEDAL_ICON[data.medal]} ${MEDAL_LABEL[data.medal]}` : 'Réussi') : '—';
+    const hasBest = data.bestTime !== null && data.bestScore !== null && (data.bestTime > 0 || data.bestScore > 0 || def.lowerIsBetter);
+    el('finish-crashes').textContent = hasBest ? activityValue(def, data.bestTime ?? 0, data.bestScore ?? 0) : '—';
+    el('finish-best').textContent = data.rank ? `${ordinal(data.rank)} / 6` : '—';
+    const record = el('finish-record');
+    record.classList.toggle('hidden', !(data.isRecord && success));
+    record.textContent = data.isRecord ? 'Nouveau record' : 'Record à battre';
+    this.setFinishRewards(data.rewards);
+    const box = el('finish-activity');
+    box.classList.remove('hidden');
+    const rankTxt = data.rank ? `Rang local : ${ordinal(data.rank)} / 6` : 'Classement local : non classé';
+    box.innerHTML = `<p class="finish-activity-objective">${def.icon} ${escapeHtml(def.objective)}</p>
+      <div class="finish-activity-tags">
+        <span>${rankTxt}</span>
+        ${data.newMedal ? '<span class="good">Nouvelle médaille</span>' : ''}
+        ${data.firstCompletion ? '<span class="good">Première réussite</span>' : ''}
+        ${!success && data.reason ? `<span class="warn">${escapeHtml(data.reason)}</span>` : ''}
+      </div>`;
+    el('btn-replay').textContent = 'Refaire le défi';
+    el('btn-finish-continue').textContent = 'Continuer en libre';
   }
 
   setFinishRewards(items: string[]): void {

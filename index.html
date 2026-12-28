@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#07131f" />
     <meta
       name="description"
-      content="ALPINE — skiez la Combe du Chamois sur le massif de la Dent de Valmont. Un jeu de ski 3D open world dans le navigateur, sur ordinateur et sur téléphone."
+      content="ALPINE — ski, snowboard, luge, wingsuit, parapente, motoneige, VTT, patinage et escalade sur le massif de la Dent de Valmont. Un jeu 3D open world dans le navigateur."
     />
-    <title>ALPINE — Dent de Valmont · Ski 3D open world</title>
+    <title>ALPINE — Dent de Valmont · Ski &amp; sports 3D open world</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="preload" href="./fonts/BarlowCondensed-800.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="./fonts/Manrope-400.woff2" as="font" type="font/woff2" crossorigin />
@@ -73,7 +73,7 @@
           <h1 class="hero-title">L'HIVER A<br /><span class="accent">SON SOMMET.</span></h1>
           <p class="hero-copy">
             260 pistes nommées, 3 stations de village et 13 remontées sur un seul massif.
-            Choisissez votre discipline, suivez le GPS, ouvrez la trace.
+            9 disciplines, 21 défis chronométrés et 7 zones dédiées : skiez, volez, roulez, glissez.
           </p>
           <div class="hero-cta">
             <button id="btn-start" class="btn btn-primary btn-xl" type="button">
@@ -132,7 +132,7 @@
 
         <footer class="menu-footer">
           <span class="footer-coord">45°58′ N — 06°52′ E</span>
-          <span class="footer-note">260 pistes · 3 stations · 13 remontées · PC &amp; mobile</span>
+          <span class="footer-note">260 pistes · 3 stations · 13 remontées · 9 disciplines · PC &amp; mobile</span>
         </footer>
       </section>
 
@@ -168,11 +168,11 @@
             </div>
             <div class="control-row">
               <div class="control-keys"><span class="keycap">T</span></div>
-              <div class="control-label"><b>Changer de discipline</b><span>Ski alpin, snowboard ou luge : équipement et physique changent instantanément.</span></div>
+              <div class="control-label"><b>Changer de discipline</b><span>9 disciplines : ski, snowboard, luge, wingsuit, parapente, motoneige, VTT, patinage, alpinisme. Équipement et physique changent instantanément. Hors de sa zone, un message discret rappelle où la pratiquer.</span></div>
             </div>
             <div class="control-row">
               <div class="control-keys"><span class="keycap">M</span></div>
-              <div class="control-label"><b>Carte interactive &amp; GPS</b><span>Calques, recherche, clic pour se téléporter et destination GPS vers l’arrivée.</span></div>
+              <div class="control-label"><b>Carte interactive &amp; GPS</b><span>Calques Pistes (détail automatique au zoom), Remontées, Stations &amp; sommets et Zones dédiées. Cliquez un élément puis « Se téléporter » ou « GPS ».</span></div>
             </div>
             <div class="control-row">
               <div class="control-keys"><span class="keycap wide">Échap</span></div>
@@ -181,7 +181,7 @@
           </div>
           <div class="controls-mobile-note">
             <b>Sur téléphone</b>
-            <span>Joystick à gauche : pousse vers le haut pour partir, incline à gauche ou à droite pour tourner, tire vers le bas pour freiner. À droite : <b>SAUT</b>, <b>REPLI</b> et <b>SPORT</b>. Près d’une gare, le bouton <b>MONTER</b> apparaît. La carte, le profil et les réglages sont dans le menu et le HUD.</span>
+            <span>Joystick à gauche : pousse vers le haut pour partir (ou pour plonger et freiner en vol), incline à gauche ou à droite pour tourner, tire vers le bas pour freiner. À droite : <b>SAUT</b>, <b>REPLI</b> et <b>SPORT</b>. Près d’une gare, le bouton <b>MONTER</b> apparaît. La carte (calque <b>Zones</b>), le profil (bouton <b>Lancer</b> de chaque défi) et les réglages sont dans le menu et le HUD.</span>
           </div>
           <button id="btn-controls-ready" class="btn btn-primary btn-wide" type="button">C'est parti <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
         </div>
@@ -201,6 +201,15 @@
               <div class="trail-progress-track"><i id="hud-progress-bar"></i></div>
               <span id="hud-progress-label">0 %</span>
             </div>
+          </div>
+        </div>
+
+        <div id="hud-activity" class="hud-activity glass hidden" aria-live="polite">
+          <span class="hud-activity-icon" id="hud-activity-icon">⛷</span>
+          <div class="hud-activity-body">
+            <div class="hud-activity-top"><b id="hud-activity-name">Défi</b><span id="hud-activity-time">00:00.0</span></div>
+            <div class="hud-activity-task" id="hud-activity-task">Objectif</div>
+            <div class="hud-activity-track"><i id="hud-activity-bar"></i></div>
           </div>
         </div>
 
@@ -325,10 +334,16 @@
             <button id="btn-pause-camera" class="toggle-row" type="button"><span>Caméra</span><b>Vue d'ensemble</b></button>
           </div>
           <div class="pause-extra">
-            <div class="pause-extra-head"><span>DISCIPLINE</span><div class="segmented" id="pause-disciplines">
+            <div class="pause-extra-head pause-disc-head"><span>DISCIPLINE</span><div class="segmented segmented-wrap pause-disciplines" id="pause-disciplines">
               <button class="seg-btn active" type="button" data-discipline="alpine">⛷ Ski</button>
               <button class="seg-btn" type="button" data-discipline="snowboard">🏂 Snowboard</button>
               <button class="seg-btn" type="button" data-discipline="sled">🛷 Luge</button>
+              <button class="seg-btn" type="button" data-discipline="wingsuit">🪂 Wingsuit</button>
+              <button class="seg-btn" type="button" data-discipline="paraglider">🪂 Parapente</button>
+              <button class="seg-btn" type="button" data-discipline="snowmobile">🏍 Motoneige</button>
+              <button class="seg-btn" type="button" data-discipline="mountainbike">🚵 VTT</button>
+              <button class="seg-btn" type="button" data-discipline="iceskate">⛸ Patin</button>
+              <button class="seg-btn" type="button" data-discipline="alpinism">🧗 Alpin</button>
             </div></div>
             <div class="pause-extra-head"><span>MÉTÉO</span><div class="segmented" id="pause-weather">
               <button class="seg-btn" type="button" data-weather="clear" title="Beau temps">☀</button>
@@ -353,22 +368,23 @@
         <div class="finish-card glass-solid">
           <div class="finish-top">
             <div class="eyebrow"><span class="eyebrow-line"></span><span id="finish-trail-label">ARRIVÉE · COMBE DU CHAMOIS</span></div>
-            <div class="finish-medal" aria-hidden="true">
+            <div class="finish-medal" id="finish-medal-badge" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="21" stroke="currentColor" stroke-width="2.5"/><path d="m15 25 6 6 12-14" stroke="#ff7a3d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </div>
           </div>
           <h2 id="finish-title">Belle descente.</h2>
           <div class="finish-time-wrap">
-            <span class="finish-time-label">TEMPS</span>
+            <span class="finish-time-label" id="finish-time-label">TEMPS</span>
             <span id="finish-time" class="finish-time">00:00.0</span>
             <span id="finish-record" class="finish-record">Nouveau record</span>
           </div>
           <div class="finish-stats">
-            <div><span>VITESSE MAX</span><b id="finish-max">0 km/h</b></div>
-            <div><span>CHUTES</span><b id="finish-crashes">0</b></div>
-            <div><span>MEILLEUR TEMPS</span><b id="finish-best">—</b></div>
+            <div><span id="finish-s1-label">VITESSE MAX</span><b id="finish-max">0 km/h</b></div>
+            <div><span id="finish-s2-label">CHUTES</span><b id="finish-crashes">0</b></div>
+            <div><span id="finish-s3-label">MEILLEUR TEMPS</span><b id="finish-best">—</b></div>
           </div>
           <div class="finish-rewards" id="finish-rewards"></div>
+          <div id="finish-activity" class="finish-activity hidden"></div>
           <div class="finish-actions">
             <button id="btn-replay" class="btn btn-primary btn-xl" type="button">Refaire la descente</button>
             <button id="btn-finish-continue" class="btn btn-glass btn-xl" type="button">Continuer en libre</button>
@@ -405,6 +421,14 @@
               <button id="setting-show-hints" class="toggle-row" type="button"><span>Aides clavier à l'écran</span><b>Oui</b></button>
             </section>
             <section class="settings-section">
+              <h3>Son &amp; mixage</h3>
+              <p>Musiques et ambiances par zone (station, piste, hors-piste, sommet), effets de glisse par neige et par discipline.</p>
+              <label class="range-row"><span>Volume général <small>Coupe ou baisse tout le son du jeu.</small></span><input id="setting-audioMaster" data-volume="audioMaster" type="range" min="0" max="1" step="0.05" value="0.8" aria-label="Volume général" /><b id="setting-audioMaster-value">80 %</b></label>
+              <label class="range-row"><span>Musique <small>Nappes et thèmes des zones.</small></span><input id="setting-musicVolume" data-volume="musicVolume" type="range" min="0" max="1" step="0.05" value="0.55" aria-label="Volume musique" /><b id="setting-musicVolume-value">55 %</b></label>
+              <label class="range-row"><span>Ambiances <small>Vent, carres, poudreuse, foule lointaine.</small></span><input id="setting-ambienceVolume" data-volume="ambienceVolume" type="range" min="0" max="1" step="0.05" value="0.65" aria-label="Volume ambiances" /><b id="setting-ambienceVolume-value">65 %</b></label>
+              <label class="range-row"><span>Effets <small>Sauts, atterrissages, anneaux, portes, chutes.</small></span><input id="setting-sfxVolume" data-volume="sfxVolume" type="range" min="0" max="1" step="0.05" value="0.85" aria-label="Volume effets" /><b id="setting-sfxVolume-value">85 %</b></label>
+            </section>
+            <section class="settings-section">
               <h3>Sauvegarde</h3>
               <p>XP, crédits, collection, défis, records et réglages sont enregistrés sur cet appareil et survivent au rechargement.</p>
               <button id="btn-reset-save" class="btn btn-ghost" type="button">Réinitialiser la progression</button>
@@ -434,8 +458,19 @@
               <div><b id="progress-col-lifts">0 / 13</b><span>Remontées prises</span></div>
               <div><b id="progress-col-summits">0 / 4</b><span>Sommets atteints</span></div>
               <div><b id="progress-col-stations">0 / 3</b><span>Stations visitées</span></div>
+              <div><b id="progress-col-zones">0 / 7</b><span>Zones découvertes</span></div>
+              <div><b id="progress-col-medals">0 / 21</b><span>Médailles d’activité</span></div>
             </div>
-            <h3 class="panel-h3">Défis &amp; activités</h3>
+            <h3 class="panel-h3">Exploration par massif</h3>
+            <div id="progress-exploration" class="explore-list"></div>
+            <h3 class="panel-h3">Activités &amp; défis</h3>
+            <div id="progress-activities" class="act-list"></div>
+            <p class="playtime-note" id="progress-playtime"></p>
+            <h3 class="panel-h3">Séries d’objectifs par discipline</h3>
+            <div id="progress-series" class="series-list"></div>
+            <h3 class="panel-h3">Récompenses de collection</h3>
+            <div id="progress-milestones" class="milestone-list"></div>
+            <h3 class="panel-h3">Défis quotidiens &amp; jalons</h3>
             <div id="progress-challenges" class="challenge-list"></div>
             <h3 class="panel-h3">Déblocages</h3>
             <div id="progress-unlocks" class="unlock-list"></div>
@@ -465,14 +500,15 @@
             <button class="layer-chip active" type="button" data-layer="trails">Pistes <b>260</b></button>
             <button class="layer-chip active" type="button" data-layer="lifts">Remontées <b>13</b></button>
             <button class="layer-chip active" type="button" data-layer="stations">Stations &amp; sommets <b>7</b></button>
-            <span class="map-hint">Cliquez un élément, puis « Se téléporter » ou « GPS ».</span>
+            <button class="layer-chip active" type="button" data-layer="zones">Zones <b>7</b></button>
+            <span class="map-hint">Cliquez un élément, puis « Se téléporter » ou « GPS ». Molette ou boutons + / − pour le détail des pistes.</span>
           </div>
           <div class="map-body">
             <div class="map-canvas-wrap"><canvas id="map-canvas" aria-label="Carte interactive du domaine de la Dent de Valmont"></canvas></div>
             <aside class="map-side">
               <div id="map-info" class="map-info">
                 <b>Explorez le domaine</b>
-                <p>Touchez une piste, une remontée, une station ou un sommet. Utilisez la recherche pour trouver un nom.</p>
+                <p>Touchez une piste, une remontée, une station, un sommet ou une zone sport (wingsuit, parapente, motoneige, VTT, lac gelé, escalade, snowpark). Utilisez la recherche pour trouver un nom.</p>
               </div>
               <div class="map-legend">
                 <span><i style="background:#2fbf71"></i>Verte</span>
@@ -481,6 +517,7 @@
                 <span><i style="background:#18202b;border:1px solid #5d6f82"></i>Noire</span>
                 <span><i style="background:#f5b82e"></i>Jaune</span>
                 <span><i class="legend-line"></i>Remontée</span>
+                <span><i style="background:#f97316"></i>Zone sport</span>
               </div>
               <div class="map-current-gps hidden" id="map-current-gps">
                 <span>GPS actif : <b id="map-gps-name">—</b></span>
