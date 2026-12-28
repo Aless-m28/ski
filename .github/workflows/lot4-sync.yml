@@ -1,0 +1,34 @@
+name: lot4-sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download bundle
+        run: |
+          set -euo pipefail
+          curl -fsSL -X POST "https://temp.sh/IQGYp/alpine-lot4b.tar.gz" -o /tmp/lot4.tar.gz
+          echo "e3a0adc623cfd7646416de6494adac919f084d6bbf61c949d464ef83001e8c19  /tmp/lot4.tar.gz" | sha256sum -c -
+          rm -rf /tmp/lot4 && mkdir -p /tmp/lot4
+          tar -xzf /tmp/lot4.tar.gz -C /tmp/lot4
+          rsync -a --delete --exclude='.git' --exclude='.github' /tmp/lot4/ ./
+          git checkout HEAD -- .github/workflows
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "Aless-m28"
+          git config user.email "malessio869@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "fix(lot4): degage le depart VTT (panneau deporte, portique unique)" -m "Generated with Freebuff" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git pull --rebase origin main
+          git push origin HEAD:main
