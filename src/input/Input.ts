@@ -11,6 +11,10 @@ import { GamepadReader, type PadLike } from './Gamepad';
 export class Input {
   private readonly down = new Set<string>();
   private readonly pressed = new Set<string>();
+  /** Etats virtuels (commandes tactiles) : meme comportement que le clavier. */
+  private readonly virtualDown = new Set<ActionId>();
+  private readonly virtualPressed = new Set<ActionId>();
+  private virtualSteerValue = 0;
   private mouseDX = 0;
   private mouseDY = 0;
   private wheelDelta = 0;
@@ -150,6 +154,31 @@ export class Input {
     return this.padFrameSteer;
   }
 
+  /** Direction virtuelle (joystick tactile), -1 a 1. */
+  get virtualSteer(): number {
+    return this.virtualSteerValue;
+  }
+
+  setVirtualSteer(v: number): void {
+    this.virtualSteerValue = Math.max(-1, Math.min(1, v));
+  }
+
+  /** Etat virtuel d'une action (bouton tactile maintien ou impulsion). */
+  setVirtual(id: ActionId, down: boolean): void {
+    if (down) {
+      if (!this.virtualDown.has(id)) this.virtualPressed.add(id);
+      this.virtualDown.add(id);
+    } else {
+      this.virtualDown.delete(id);
+    }
+  }
+
+  /** Ajoute un mouvement de camera (glisser tactile). */
+  addLook(dx: number, dy: number): void {
+    this.mouseDX += dx;
+    this.mouseDY += this.settings.data.invertY ? -dy : dy;
+  }
+
   /** Vrai si une manette est connectee et active. */
   get padConnected(): boolean {
     return this.pad.activeIndex !== null;
@@ -193,6 +222,7 @@ export class Input {
   /** Action active (touche liee ou bouton de manette). */
   actionDown(id: ActionId): boolean {
     if (this.pad.isDown(id)) return true;
+    if (this.virtualDown.has(id)) return true;
     for (const code of this.settings.actionCodes(id)) if (this.down.has(code)) return true;
     return false;
   }
@@ -200,6 +230,10 @@ export class Input {
   /** Action pressee une seule fois (touche ou bouton de manette, consomme). */
   actionPressed(id: ActionId): boolean {
     let hit = this.pad.consumePressed(id);
+    if (this.virtualPressed.has(id)) {
+      this.virtualPressed.delete(id);
+      hit = true;
+    }
     for (const code of this.settings.actionCodes(id)) {
       if (this.pressed.has(code)) {
         this.pressed.delete(code);
@@ -211,6 +245,7 @@ export class Input {
 
   /** Vrai si une touche de l'action vient d'etre pressee (sans consommer), pour l'affichage. */
   actionJustPressed(id: ActionId): boolean {
+    if (this.virtualPressed.has(id)) return true;
     for (const code of this.settings.actionCodes(id)) if (this.pressed.has(code)) return true;
     return false;
   }
@@ -231,6 +266,7 @@ export class Input {
   /** Vide les entrees en attente (changement de mode, ouverture d'un menu). */
   flush(): void {
     this.pressed.clear();
+    this.virtualPressed.clear();
     this.pad.flush();
     this.mouseDX = 0;
     this.mouseDY = 0;
