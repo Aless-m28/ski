@@ -1,6 +1,17 @@
 import type { DisciplineId, RigState } from '../disciplines/types';
 import { SNOW } from '../physics/Snow';
 import { CAMERA_MODES, type CameraMode } from '../core/Settings';
+import type { EdgeArrow } from '../core/Gps';
+
+export interface GpsHud {
+  name: string;
+  /** Distance restante et direction en texte. */
+  info: string;
+  /** Temps estime et discipline. */
+  eta: string;
+  /** Rotation CSS de l'aiguille (degres, 0 = destination droit devant). */
+  compassDeg: number;
+}
 
 export interface HudExtra {
   massif: string;
@@ -85,6 +96,64 @@ export class Hud {
   private lastDiscKey = '';
   private lastEquip = '';
   private lastActivity = '';
+  private readonly gpsEl = el('hud-gps');
+  private readonly gpsNeedle = el('gps-needle');
+  private readonly gpsName = el('gps-name');
+  private readonly gpsInfo = el('gps-info');
+  private readonly gpsEta = el('gps-eta');
+  private readonly edgeEl = el('hud-edge');
+  private readonly edgeArrowEl = el('edge-arrow');
+  private readonly edgeDistEl = el('edge-dist');
+  private lastGps = '';
+  private lastEdge = '';
+  /** Appele quand le joueur clique « Arrêter » sur le panneau GPS. */
+  onStopGps: (() => void) | null = null;
+
+  constructor() {
+    el('gps-stop').addEventListener('click', () => this.onStopGps?.());
+  }
+
+  /** Panneau GPS : destination, fleche de direction, distance et temps estime. */
+  setGps(g: GpsHud | null): void {
+    if (!g) {
+      if (this.lastGps !== '') {
+        this.gpsEl.classList.add('hidden');
+        this.lastGps = '';
+      }
+      return;
+    }
+    this.gpsEl.classList.remove('hidden');
+    const key = `${g.name}|${g.info}|${g.eta}`;
+    if (key !== this.lastGps) {
+      this.lastGps = key;
+      this.gpsName.textContent = g.name;
+      this.gpsInfo.textContent = g.info;
+      this.gpsEta.textContent = g.eta;
+    }
+    this.gpsNeedle.style.transform = `rotate(${g.compassDeg.toFixed(0)}deg)`;
+  }
+
+  /** Fleche en bord d'ecran quand la cible sort du champ de vision. */
+  setEdge(arrow: EdgeArrow | null, distText: string, width: number, height: number): void {
+    if (!arrow || !arrow.show) {
+      if (this.lastEdge !== '') {
+        this.edgeEl.classList.add('hidden');
+        this.lastEdge = '';
+      }
+      return;
+    }
+    this.edgeEl.classList.remove('hidden');
+    const x = width / 2 + arrow.dx;
+    const y = height / 2 + arrow.dy;
+    this.edgeEl.style.left = `${x.toFixed(0)}px`;
+    this.edgeEl.style.top = `${y.toFixed(0)}px`;
+    const key = `${Math.round(arrow.angleDeg)}|${distText}`;
+    if (key !== this.lastEdge) {
+      this.lastEdge = key;
+      this.edgeArrowEl.style.transform = `translate(-50%, -50%) rotate(${arrow.angleDeg.toFixed(0)}deg)`;
+      this.edgeDistEl.textContent = distText;
+    }
+  }
 
   show(): void {
     this.root.classList.remove('hidden');

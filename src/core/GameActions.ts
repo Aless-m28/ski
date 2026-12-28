@@ -41,6 +41,10 @@ export function embarkLift(lift: LiftDef, side: 'bottom' | 'top', g: Game) : voi
     g.rig.reset();
 }
 
+export function updateDestBannerLegacy(): void {
+    // (reserve)
+}
+
 export function stepLiftRide(ride: NonNullable<ReturnType<LiftSystem['ride']>>, dt: number, time: number, g: Game) : void {
     const lift = ride.lift;
     const arrival = ride.side === 'bottom' ? lift.top : lift.bottom;
@@ -102,6 +106,8 @@ export function stepLiftRide(ride: NonNullable<ReturnType<LiftSystem['ride']>>, 
     g.spray.update(rv, false, dt, g.terrain);
     g.updateWorldStreaming();
 
+    g.updateGps(rv, dt, time);
+
     g.hudTimer += dt;
     if (g.hudTimer >= 0.08) {
       g.hudTimer = 0;
@@ -152,7 +158,22 @@ export function teleportTo(dest: MapDest, g: Game) : void {
       g.liftSys.stop();
       g.hud.setLift(null);
       const disc = dest.discipline ?? 'ski';
-      g.placeAt(disc, dest.x, dest.z, dest.yaw, dest.speed ?? 0);
+      // Gare aval : le joueur arrive sur le quai ouvert, cote amont de la gare,
+      // face a la pente. La camera (derriere lui) reste ainsi hors de la toiture.
+      let px = dest.x;
+      let pz = dest.z;
+      let pyaw = dest.yaw;
+      if (dest.kind === 'gare' && dest.id.startsWith('gare-') && dest.id.endsWith('-aval')) {
+        const lift = g.lifts.find((l) => `gare-${l.id}-aval` === dest.id);
+        if (lift) {
+          const off = 9;
+          px = lift.bottom.x + Math.sin(lift.bottom.yaw) * off;
+          pz = lift.bottom.z + Math.cos(lift.bottom.yaw) * off;
+          pyaw = lift.bottom.yaw + Math.PI;
+        }
+      }
+      g.placeAt(disc, px, pz, pyaw, dest.speed ?? 0);
+      if (g.guide && g.guide.dest.id === dest.id) g.stopGuide(true);
       g.applyEquipment();
       g.startEl.classList.add('hidden');
       g.phase = 'playing';

@@ -32,7 +32,7 @@ export function placeAt(g: Game, id: DisciplineId, x: number, z: number, yaw: nu
     g.pendingJump = false;
     g.spray.reset();
     g.rig.reset();
-  }
+}
 
 export function startGame(g: Game): void {
     if (g.phase !== 'start') return;
@@ -45,7 +45,7 @@ export function startGame(g: Game): void {
     g.applyCamera(g.settings.data.camera);
     g.input.requestPointerLock();
     g.hud.toast('ZQSD pour diriger · V pour changer de vue · E pour embarquer · 1-6 disciplines · M carte', 5000);
-  }
+}
 
 export function requestLock(g: Game): void {
     g.wasLocked = false;
@@ -81,6 +81,7 @@ export function openMap(g: Game, from: 'playing' | 'menu' | 'start'): void {
     g.input.flush();
     g.hud.hide();
     g.phase = 'map';
+    g.map.setTrace(g.gpsTrace);
     g.map.open();
     const v = g.dm.view();
     g.map.updateMarker({
@@ -159,4 +160,5 @@ export function restart(g: Game): void {
     g.input.flush();
     g.requestLock();
     g.hud.toast(`Retour au départ : ${sp.massif} (${Math.round(sp.altitude)} m)`);
-  }
+}
+

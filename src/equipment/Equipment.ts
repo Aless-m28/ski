@@ -148,7 +148,7 @@ export const EQUIPMENT: EquipmentItem[] = [
     discipline: 'paraglider',
     name: 'Voile École',
     rarity: 'common',
-    stats: [0.45, 0.5, 0.4],
+    stats: [0.45, 0.5, 0.45],
     palette: { primary: 0x0ea5e9, secondary: 0xf8fafc, accent: 0xffb02e, gear: 0x1f2937 },
     unlock: { kind: 'default' },
     desc: 'Voile stable et tolérante, idéale pour les premiers vols.',
@@ -258,13 +258,18 @@ export class EquipmentStore {
     snowmobile: 'moto-std',
   };
 
-  constructor(readonly progress: Progress) {
+  constructor(
+    readonly progress: Progress,
+    private readonly equipKey: string = EQUIP_KEY,
+    /** Rappele a chaque sauvegarde (miroir IndexedDB via SaveStore). */
+    private readonly onSave: ((json: string) => void) | null = null,
+  ) {
     this.loadEquipped();
   }
 
   private loadEquipped(): void {
     try {
-      const raw = window.localStorage.getItem(EQUIP_KEY);
+      const raw = window.localStorage.getItem(this.equipKey);
       if (!raw) return;
       const p = JSON.parse(raw) as Partial<Record<DisciplineId, string>>;
       for (const d of DISCIPLINE_IDS) {
@@ -279,11 +284,13 @@ export class EquipmentStore {
   }
 
   saveEquipped(): void {
+    const json = JSON.stringify(this.equipped);
     try {
-      window.localStorage.setItem(EQUIP_KEY, JSON.stringify(this.equipped));
+      window.localStorage.setItem(this.equipKey, json);
     } catch {
       // ignore
     }
+    this.onSave?.(json);
   }
 
   itemsFor(d: DisciplineId): EquipmentItem[] {
@@ -297,6 +304,7 @@ export class EquipmentStore {
     return this.progress.data.unlockedItems.includes(id);
   }
 
+  /** Raison pour laquelle l'objet n'est pas disponible, ou null s'il est possede. */
   /** Niveau requis pour acheter cet equipement (0 si aucun). */
   levelReq(id: string): number {
     return EQUIPMENT_LEVEL[id] ?? 0;
