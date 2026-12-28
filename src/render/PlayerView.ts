@@ -8,11 +8,15 @@ import {
   applyLook,
   applyPalette,
   makeSlots,
+  buildAlpinismModel,
   buildParagliderModel,
+  buildSkatingModel,
   buildSkiModel,
   buildSledModel,
   buildSnowboardModel,
   buildSnowmobileModel,
+  buildSpeedRidingModel,
+  buildVttModel,
   buildWingsuitModel,
   type Model,
 } from './models';
@@ -27,6 +31,10 @@ export const DEFAULT_PALETTES: Record<DisciplineId, Palette> = {
   paraglider: { primary: 0x0ea5e9, secondary: 0xf8fafc, accent: 0xffb02e, gear: 0x1f2937 },
   sled: { primary: 0x9a6b3f, secondary: 0x4b2e1a, accent: 0xfef3c7, gear: 0x7c2d12 },
   snowmobile: { primary: 0xf59e0b, secondary: 0x1f2937, accent: 0x111827, gear: 0x111827 },
+  vtt: { primary: 0x65a30d, secondary: 0x1f2937, accent: 0xfef08a, gear: 0x111827 },
+  speedriding: { primary: 0xec4899, secondary: 0x1f2937, accent: 0xfef08a, gear: 0x111827 },
+  skating: { primary: 0x0ea5e9, secondary: 0x1f2937, accent: 0xffffff, gear: 0x0f172a },
+  alpinism: { primary: 0xc2410c, secondary: 0x1f2937, accent: 0xfef08a, gear: 0x111827 },
 };
 
 interface Entry {
@@ -72,6 +80,10 @@ export class PlayerView {
       paraglider: buildParagliderModel,
       sled: buildSledModel,
       snowmobile: buildSnowmobileModel,
+      vtt: buildVttModel,
+      speedriding: buildSpeedRidingModel,
+      skating: buildSkatingModel,
+      alpinism: buildAlpinismModel,
     };
     for (const id of DISCIPLINE_IDS) {
       const group = new THREE.Group();

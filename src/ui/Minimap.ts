@@ -56,6 +56,78 @@ export class Minimap {
       ctx.drawImage(layer, sx * f, sy * f, sw * f, sh * f, 0, 0, S, S);
       ctx.globalAlpha = 1;
     }
+
+    // Stations, villages et remontees : icones et noms lisibles a petite taille.
+    const toMini = (x: number, z: number): { x: number; y: number } => ({
+      x: R + ((x - m.x) / this.span) * S,
+      y: R + ((z - m.z) / this.span) * S,
+    });
+    const inside = (p: { x: number; y: number }, pad = 14): boolean => Math.hypot(p.x - R, p.y - R) < R - pad;
+    if (this.map.layers.lifts) {
+      ctx.save();
+      for (const l of this.map.lifts) {
+        const a = toMini(l.bottom.x, l.bottom.z);
+        const b = toMini(l.top.x, l.top.z);
+        if (!inside(a, 2) && !inside(b, 2)) continue;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = 'rgba(6, 16, 30, 0.85)';
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+        ctx.strokeStyle = '#38e8ff';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (!inside(mid, 26)) continue;
+        const short = l.name.length > 18 ? `${l.name.slice(0, 17)}…` : l.name;
+        ctx.font = '600 9.5px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(6, 16, 30, 0.92)';
+        ctx.strokeText(short, mid.x, mid.y - 1);
+        ctx.fillStyle = '#c9f6ff';
+        ctx.fillText(short, mid.x, mid.y - 1);
+      }
+      ctx.restore();
+    }
+    if (this.map.layers.stations) {
+      ctx.save();
+      for (const r of this.map.resorts) {
+        const p = toMini(r.x, r.z);
+        if (!inside(p, 16)) continue;
+        // Icône maison dans une pastille.
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 8.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(6, 16, 30, 0.82)';
+        ctx.fill();
+        ctx.strokeStyle = '#ffcf7a';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(p.x - 4.5, p.y + 3.5);
+        ctx.lineTo(p.x - 4.5, p.y - 1);
+        ctx.lineTo(p.x, p.y - 5);
+        ctx.lineTo(p.x + 4.5, p.y - 1);
+        ctx.lineTo(p.x + 4.5, p.y + 3.5);
+        ctx.closePath();
+        ctx.fillStyle = '#ffcf7a';
+        ctx.fill();
+        const short = r.name.length > 20 ? `${r.name.slice(0, 19)}…` : r.name;
+        ctx.font = '700 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(6, 16, 30, 0.94)';
+        ctx.strokeText(short, p.x, p.y + 10);
+        ctx.fillStyle = '#ffe9c4';
+        ctx.fillText(short, p.x, p.y + 10);
+      }
+      ctx.restore();
+    }
     ctx.restore();
 
     const toScreen = (x: number, z: number): { x: number; y: number } => ({

@@ -6,7 +6,7 @@ import { clamp } from '../world/Random';
 import type { ActivityDef } from '../activities/Activities';
 
 /** Destination cliquable sur la carte (teleportation). Logique pure, sans DOM ni Three.js. */
-export type DestKind = 'sommet' | 'station' | 'gare' | 'piste' | 'vol' | 'park' | 'refuge' | 'depart';
+export type DestKind = 'sommet' | 'station' | 'gare' | 'piste' | 'vol' | 'park' | 'refuge' | 'depart' | 'vtt' | 'speedriding' | 'skating' | 'climbing' | 'alpinism';
 
 export interface MapDest {
   id: string;
@@ -48,6 +48,7 @@ const GROUP_ORDER = [
   'Pistes',
   'Zones de vol',
   'Snowpark & freeride',
+  'VTT, glace & montagne',
   'Départs d’activités',
 ];
 
@@ -248,13 +249,43 @@ export function buildDestinations(
   for (const a of features.areas) {
     let discipline: DisciplineId = 'ski';
     let kind: DestKind = 'piste';
+    let group = 'Snowpark & freeride';
+    let label = 'Freeride';
     if (a.kind === 'snowpark' || a.kind === 'halfpipe' || a.kind === 'rails') {
       discipline = 'snowboard';
       kind = 'park';
+      label = 'Snowpark';
     } else if (a.kind === 'sled-track') {
       discipline = 'sled';
+      label = 'Piste de luge';
     } else if (a.kind === 'snowmobile-circuit') {
       discipline = 'snowmobile';
+      label = 'Circuit';
+    } else if (a.kind === 'vtt-piste' || a.kind === 'vtt-foret') {
+      discipline = 'vtt';
+      kind = 'vtt';
+      group = 'VTT, glace & montagne';
+      label = a.kind === 'vtt-foret' ? 'Sentier VTT' : 'Piste VTT';
+    } else if (a.kind === 'speedriding') {
+      discipline = 'speedriding';
+      kind = 'speedriding';
+      group = 'VTT, glace & montagne';
+      label = 'Pente de speed riding';
+    } else if (a.kind === 'skating') {
+      discipline = 'skating';
+      kind = 'skating';
+      group = 'VTT, glace & montagne';
+      label = 'Lac gelé';
+    } else if (a.kind === 'climbing') {
+      discipline = 'alpinism';
+      kind = 'climbing';
+      group = 'VTT, glace & montagne';
+      label = 'Voie d’escalade';
+    } else if (a.kind === 'alpinism') {
+      discipline = 'alpinism';
+      kind = 'alpinism';
+      group = 'VTT, glace & montagne';
+      label = 'Itinéraire d’alpinisme';
     }
     const x = clamp(a.x, -LIMIT, LIMIT);
     const z = clamp(a.z, -LIMIT, LIMIT);
@@ -262,13 +293,13 @@ export function buildDestinations(
       id: `zone-${a.id}`,
       name: a.name,
       kind,
-      group: 'Snowpark & freeride',
+      group,
       x,
       z,
       y: hf.heightAt(x, z),
       yaw: yawDownhill(hf, x, z, spawn.yaw),
       discipline,
-      hint: `${kind === 'park' ? 'Snowpark' : discipline === 'sled' ? 'Piste de luge' : discipline === 'snowmobile' ? 'Circuit' : 'Freeride'} · ${Math.round(hf.heightAt(x, z))} m`,
+      hint: `${label} · ${Math.round(hf.heightAt(x, z))} m`,
     });
   }
 
@@ -280,7 +311,17 @@ export function buildDestinations(
     push({
       id: `act-${act.id}`,
       name: act.name,
-      kind: isAirDiscipline(act.discipline) ? 'vol' : 'piste',
+      kind: isAirDiscipline(act.discipline)
+        ? 'vol'
+        : act.discipline === 'vtt'
+          ? 'vtt'
+          : act.discipline === 'speedriding'
+            ? 'speedriding'
+            : act.discipline === 'skating'
+              ? 'skating'
+              : act.discipline === 'alpinism'
+                ? 'alpinism'
+                : 'piste',
       group: 'Départs d’activités',
       x,
       z,
@@ -314,4 +355,8 @@ export const DEST_DISCIPLINE_LABEL: Record<DisciplineId, string> = {
   paraglider: 'Parapente',
   sled: 'Luge',
   snowmobile: 'Snowmobile',
+  vtt: 'VTT',
+  speedriding: 'Speed riding',
+  skating: 'Patinage',
+  alpinism: 'Alpinisme',
 };
