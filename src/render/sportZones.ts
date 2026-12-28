@@ -1158,12 +1158,12 @@ export function createSportZones(lowPower = false): SportZonesRender {
     }
     rig.gateSets.rails = rails;
 
-    // Portique de départ décoratif + panneau face au joueur, déporté.
+    // Panneau du sentier face au joueur, déporté sur le côté et placé plus loin
+    // pour ne pas masquer la caméra ni le premier portique « DÉPART VTT ».
     const syaw = zone.start.yaw;
-    archGate(rig, zone.start.x + Math.sin(syaw) * 4.2, heightAt(zone.start.x + Math.sin(syaw) * 4.2, zone.start.z + Math.cos(syaw) * 4.2), zone.start.z + Math.cos(syaw) * 4.2, syaw, 3.5, 3.9, '#22c55e', 'DÉPART VTT');
     const rtx = Math.cos(syaw);
     const rtz = -Math.sin(syaw);
-    signPost(rig, 'SENTIER VTT DES AROLLES', '#15803d', '#f0fdf4', zone.start.x + rtx * 6.2 + Math.sin(syaw) * 2.0, zone.start.z + rtz * 6.2 + Math.cos(syaw) * 2.0, zone.start.x, zone.start.z, 4.2);
+    signPost(rig, 'SENTIER VTT DES AROLLES', '#15803d', '#f0fdf4', zone.start.x + rtx * 5.4 + Math.sin(syaw) * 10.0, zone.start.z + rtz * 5.4 + Math.cos(syaw) * 10.0, zone.start.x, zone.start.z, 4.2);
   }
 
   // ── 5. Lac gelé de Valmont ─────────────────────────────────────────────────
