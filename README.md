@@ -6,97 +6,27 @@ procédurale et déterministe : aucun serveur, aucun compte, aucune donnée envo
 
 - **Site en ligne** : https://aless-m28.github.io/ski/
 - **Dépôt** : https://github.com/Aless-m28/ski
-- **Version actuelle** : Lot 4 — réseau de 268 pistes nommées et balisées, 3 stations / villages
-  avec PNJ vivants, dameuses, refuges de bord de piste, carte à calques et HUD de piste ;
-  par-dessus le lot 3 (refonte graphique, ski animé, caméra V, remontées, téléportation), le
-  lot 2 (multi-sports et équipements : ski alpin, snowboard, wingsuit, parapente, luge,
-  snowmobile) et le lot 1 (architecture, moteur 3D, terrain, physique du ski).
+- **Version actuelle (lot 5)** : caméra 3e personne anti-collision, personnalisation du
+  personnage (aperçu 3D, catégories, palette, tenues à débloquer ou acheter), progression
+  longue durée (60 niveaux, XP séparée des crédits, déblocages par palier, collections,
+  objectifs journaliers / hebdomadaires, records) et sauvegarde locale versionnée avec
+  migration ; par-dessus le lot 4 (268 pistes, 3 stations, PNJ, carte, HUD de piste), le lot 3
+  (refonte graphique, ski animé, caméras, remontées, téléportation) et les lots 1–2.
 
 ---
 
-## 1. Fonctionnalités du lot 1
+## 1. Fonctionnalités du lot 1 (socle)
 
-### Architecture
-- Projet TypeScript strict, modulaire : `core` (boucle, réglages), `world` (relief, biomes, streaming,
-  props), `physics` (ski, neige, collisions), `input` (clavier/souris), `render` (ciel, caméra,
-  skieur, particules, textures), `ui` (HUD, menu, carte).
-- Build Vite, tests unitaires Vitest (physique + monde), workflow GitHub Actions de déploiement
-  GitHub Pages à chaque push sur `main`.
+- **Architecture** : TypeScript strict, modules `core`, `world`, `physics`, `input`, `render`,
+  `ui` ; build Vite, tests Vitest, déploiement GitHub Pages à chaque push sur `main`.
+- **Monde** : 8 massifs indépendants (48 × 48 km, 6 sommets > 4 000 m), streaming quadtree avec
+  LOD et jupes, instancing des sapins et rochers, textures procédurales, lacs gelés, glaciers,
+  falaises, biomes, refuges interactifs (point de reprise).
+- **Physique du ski** : pente, neige (poudreuse, damée, glacée, printemps), air, virages,
+  carving, dérapage, freinage, sauts, réceptions, chutes et relevé, collisions.
+- **Interface** : HUD, menu pause, carte topographique, 5 vues caméra, qualités graphiques.
 
-### Monde et terrain
-- **8 massifs indépendants**, chacun avec son style de relief, sa palette et sa forêt :
-  Dent de Valmont (aiguilles, départ), Le Géant Blanc (calotte glaciaire, 4 780 m), Aiguilles Rouges
-  (roche rouge), Massif du Lys (dôme boisé), Cime des Ombres (pentes sombres), Grand Cornier (crête
-  orientée), Tour d'Argent (aiguille), Puy des Brumes (contrefort boisé). Six sommets dépassent 4 000 m.
-- **Relief analytique** (`Heightfield`) : fond de vallée fractal + contribution de chaque massif
-  (profil radial × bruit « ridge ») + détail fractal lié à l'altitude, + lacs gelés, glaciers,
-  falaises (pentes raides = roche), neige éternelle. La même fonction sert au rendu et à la physique :
-  le skieur roule toujours sur le terrain visible.
-- **Streaming par tuiles avec LOD en quadtree** (`TerrainStreamer`) : tuiles de 20 × 20 quads,
-  9 niveaux de détail, subdivision selon la distance, jupes (skirts) pour masquer les fissures entre
-  LOD, ancêtre affiché en attendant une tuile fine, budget de construction par image, libération
-  des tuiles inutilisées.
-- **Frustum culling** : chaque tuile et chaque `InstancedMesh` (sapins, rochers) a sa sphère
-  englobante, testée par Three.js.
-- **Instancing** : sapins (sapin à étages avec neige) et rochers par tuile via `InstancedMesh`.
-- **Textures procédurales** : grain de neige (canvas 256², bouclable) multiplié par des couleurs
-  par sommet (neige, forêt, glacier, glace de lac, roche propre à chaque massif).
-- **Biomes et neige** (`Biome`) : trois qualités de neige (poudreuse, compacte, glacée) réparties
-  selon l'orientation (pentes nord à l'ombre), l'altitude et le massif ; forêt de sapins sous la
-  limite des arbres ; lacs et glaciers en glace.
-- **Props et collisions** (`WorldProps`) : sapins, rochers et refuges générés par cellules de 64 m ;
-  les mêmes données servent au rendu et aux collisions.
-- **Refuges** : 4 chalets en bois placés sur des emplacements plats, avec volumes de collision.
-
-### Première montagne jouable et physique du ski
-- **Gravité et pente réelle** : la gravité est projetée sur le plan tangent du terrain ; l'accélération
-  dépend de la pente réelle sous les skis.
-- **Résistance de l'air** quadratique, réduite en position aérodynamique (Maj) ou augmentée en
-  chasse-neige.
-- **Frottements selon la neige** : poudreuse (0,072), compacte (0,040), glacée (0,014).
-  Le skieur **ne glisse jamais sur du plat** : sous un angle seuil dépendant de la neige, il s'arrête.
-- **Virages par transfert d'appui** : l'angle de carre suit la direction demandée et la vitesse.
-- **Carving** : les carres accrochent latéralement (limité par la neige) ; la vitesse latérale
-  résiduelle est grattée par les skis (perte d'énergie).
-- **Dérapage contrôlé** (S) : l'accroche latérale chute, les skis glissent en travers.
-- **Chasse-neige** (Ctrl ou X) : freinage supplémentaire, rotation réduite, vitesse de rotation
-  du skieur et ouverture des skis.
-- **Sauts** (Espace) : impulsion le long de la normale, phase aérienne, atterrissage avec absorption
-  du choc. Une réception trop violente ou franchement de travers provoque une chute.
-- **Chutes et relevé** : glissade sur le dos, puis R (après un court délai) ou relevé automatique
-  au bout de 4 s ; le skieur repart face à la pente.
-- **Collisions** avec arbres, rochers et refuges : chute avec raison affichée.
-- **Skieur 3D** : corps simple (veste, sac, casque, masque, bâtons), deux skis indépendants qui
-  suivent la pente (tangage avant/arrière), la normale du terrain et s'inclinent selon la carre.
-
-### Commandes
-| Touche | Action |
-| --- | --- |
-| ZQSD / WASD (ou flèches) | Diriger : transfert d'appui à gauche / à droite |
-| W / Z (ou ↑) | Pousser avec les bâtons (départ à basse vitesse) |
-| S (ou ↓) | Dérapage contrôlé |
-| Maj | Position aérodynamique |
-| Ctrl (ou X) | Freinage chasse-neige |
-| Espace | Saut |
-| R | Se relever après une chute |
-| C | Changer de vue caméra |
-| E | Interaction : définir le refuge proche comme point de reprise |
-| M | Carte topographique du domaine |
-| 1 à 6 | Changer de discipline : ski, snowboard, wingsuit, parapente, luge, snowmobile (personnalisable) |
-| Tab | Menu / pause (Réglages, Équipement, Activités) |
-| Souris | Orbiter autour du skieur (ou tourner la tête en 1re personne) |
-| Molette | Distance de caméra (sauf 1re personne et cinématique) |
-
-Les touches sont lues par **code physique** : ZQSD (AZERTY) et WASD (QWERTY) fonctionnent tous les
-deux. `X` est un frein de secours si le navigateur intercepte `Ctrl+W`.
-
-Les cinq vues : **1re personne**, **3e personne**, **rapprochée**, **dynamique** (recul et champ de
-vision qui augmentent avec la vitesse), **cinématique** (orbite lente). Le menu (Tab) permet de
-choisir la vue, la qualité graphique (Basse / Moyenne / Haute : distance de vue, ombres, sapins,
-résolution), la sensibilité souris, de reprendre, de retourner au dernier refuge, de revenir au
-départ ou d'ouvrir la carte. Les réglages sont stockés dans `localStorage`.
-
----
+Voir les sections lots 2 à 5 ci-dessous pour les ajouts.
 
 ## 1 bis. Lot 2 — multi-sports et équipements interchangeables
 
@@ -223,8 +153,8 @@ déplacement (`DisciplineManager`, `Game`) n'est pas à réécrire.
 
 ### Carte M et téléportation (`src/ui/Destinations.ts`, `src/ui/MapView.ts`)
 - 59 destinations cliquables : départ, 8 sommets, refuges, gares aval/amont des 7 remontées,
-  zones de vol, snowpark/freeride, départs d'activités. Survol = mise en évidence, clic sur la
-  carte ou bouton « Se téléporter » (ou double-clic / Entrée) = fondu au noir puis apparition
+  zones de vol, snowpark/freeride, départs d'activités. Survol = mise en évidence, clic sur
+  la carte ou bouton « Se téléporter » (ou double-clic / Entrée) = fondu au noir puis apparition
   sur place avec un élan adapté à la discipline.
 - Un bandeau « Point d'arrivée » affiche la destination atteinte ; une liste avec recherche
   permet de choisir sans clic précis.
@@ -381,74 +311,119 @@ rendu Three.js.
 
 Aucune variable d'environnement ni clé n'est nécessaire.
 
-## 5. Fait / reste à faire
+## 5. Fait / reste à faire (synthèse)
 
-### Fait (lot 4 — pistes, balisage, stations, villages, carte)
-- [x] Bandes noires des remontées corrigées (câbles fins, caméra 3e décalée), arbres aux teintes
-      naturelles, en-tête README à jour.
-- [x] 268 pistes nommées / numérotées (5 couleurs, 4 types), longueur, dénivelé, pentes, niveau ;
-      pas de lac ni de falaise ; départs des remontées, bifurcations, retours aux gares.
-- [x] Balisage : 268 panneaux de départ + panneaux de bifurcation, piquets, jalons ~100 m,
-      filets dans les passages raides, drapeaux d'activités, 2 dameuses + traces fraîches,
-      9 refuges de bord de piste.
-- [x] 3 stations / villages (52 bâtiments avec collision) : gare, office de tourisme, hôtels,
-      chalets, restaurant, location, école de ski, caisses, parking, sapin, terrasses.
-- [x] 36 PNJ vivants (skieurs sur pistes, terrasses / place, employés aux gares).
-- [x] Carte M : calques, surlignage et téléportation sur une piste, filtres ; menu onglet
-      Pistes ; HUD de piste ; 330 destinations (268 pistes, 3 stations).
-- [x] 140 tests unitaires verts (lot 4 : 7 pistes, 5 stations / refuges), typecheck, build OK.
-- [x] Halle d’embarquement des Crêtes décalée hors du pied de la remontée : la téléportation
-      carte vers « Télésiège des Crêtes — aval » ne fait plus tomber dans le bâtiment.
-
-### Fait (lot 3 — graphismes, ski animé, caméra V, remontées, téléportation)
-- [x] Arbres 3D multi-essences avec neige, rochers sculptés, `InstancedMesh` + LOD.
-- [x] Textures PBR procédurales, splatting pente/altitude/exposition, sparkle, ciel dynamique
-      et nuages, brume, soleil chaud et ombres douces, post-traitement ACES/bloom/vignette/SMAA.
-- [x] 4 presets graphiques qui coupent réellement les effets coûteux.
-- [x] Skieur articulé animé (virages, carre, bâtons, tuck, chasse-neige, saut, réception, chute
-      avec skis détachés, relevé), snowboard animé (stance, grab, réception).
-- [x] Touche V : 6 caméras avec transition fluide et HUD.
-- [x] 7 remontées (6 types) fonctionnelles, embarquement E, HUD de trajet, arrivée en haut.
-- [x] Carte M : 59 destinations cliquables + liste, fondu, élan, bandeau d'arrivée.
-- [x] 128 tests unitaires verts (lot 3 : 16 tests animations/caméras/presets, 13 remontées,
-      9 destinations), typecheck et build OK.
-
-### Fait (lot 2 — multi-sports)
-- [x] 6 disciplines avec contrôleurs physiques indépendants, changement animé par touches 1–6
-      personnalisables, refus avec raison affichée.
-- [x] 18 équipements (3 raretés), statistiques appliquées à la physique, apparence modifiée,
-      crédits, records, déblocages persistants.
-- [x] Monde adapté : falaise + passerelle wingsuit, snowpark, rails, halfpipe, pistes de luge et
-      circuit de snowmobile, zones de freeride, décollages/atterrissages balisés, courants aériens,
-      sommet accessible seulement en vol.
-- [x] 20 activités jouables avec objectif, récompense et record ; interface discrète (discipline,
-      équipement, disponibilité de chaque changement).
-- [x] 86 tests unitaires verts (dont un par contrôleur de physique), typecheck et build OK.
-
-### Fait (lot 1 — phases 1 à 3)
-- [x] Dépôt public `ski`, projet Vite + TypeScript strict, workflow de déploiement Pages.
-- [x] Tests unitaires de la physique (pente, neige, air, virages, carving, dérapage, freinage,
-      sauts, réceptions, chutes, relevé, collisions) et du monde (relief, massifs > 4 000 m,
-      spawn, biomes, props, collisions).
-- [x] Terrain alpin de 48 × 48 km : 8 massifs, streaming quadtree avec LOD, jupes, instancing
-      des sapins et rochers, frustum culling, textures procédurales, lacs gelés, glaciers, falaises.
-- [x] Physique du ski complète et skieur 3D avec skis suivant le terrain.
-- [x] 5 vues caméra, HUD, menu pause fonctionnel, carte topographique, refuges interactifs (point
-      de reprise), qualités graphiques.
-
-### Reste à faire (phases suivantes)
-- **Phase 4 — Pistes** : livrée au lot 4 (268 pistes, balisage, dameuses, itinéraires).
-  Reste : damage dynamique de la neige, réseau propre à chaque massif, niveaux à débloquer.
-- **Phase 5 — Stations** : première version au lot 4 (3 stations / villages, bâtiments, PNJ).
-  Reste : forfaits, économie locale, intérieurs, animation de foule avancée.
-- **Phase 6 — Personnage et équipement** : apparence, vêtements, skis/snowboards, matériel évolutif.
-  (Première version livrée au lot 2 : 18 objets à statistiques réelles.)
-- **Phase 7 — Progression et 20 activités** : défis, missions, réputation, déblocages (300+ heures).
-  (20 activités livrées au lot 2.)
-- **Disciplines suivantes** : VTT, speed riding, patinage, escalade, alpinisme, tyroliennes.
-- **Phase 8 — Carte/GPS/sauvegarde, graphismes, météo, jour/nuit, son, optimisation** :
-  sauvegarde IndexedDB, GPS et waypoints, neige qui tombe, cycle jour/nuit, ombres/audio,
-  réglages de performance (workers pour la génération de tuiles, occlusion, compression).
-
+- **Fait** : lots 1 à 5 (voir le détail par lot ci-dessus et ci-dessous) — physique et monde,
+  6 disciplines et 18 équipements, ski et snowboard animés, caméras, 7 remontées, carte et
+  téléportation, 268 pistes balisées, 3 stations et villages, PNJ, 20 activités, caméra
+  anti-collision, apparence du personnage, progression 60 niveaux, collections, objectifs,
+  records, sauvegarde locale versionnée.
+- **Reste** : GPS et carte avancée, sauvegarde IndexedDB complète et export / import,
+  commandes configurables et manette, météo, cycle jour / nuit, son, optimisation, autres
+  disciplines (VTT, speed riding, patinage, escalade, alpinisme, tyroliennes). Détail en fin
+  de document.
 - Sur un navigateur sans accélération graphique (rendu logiciel), la fluidité est réduite ;
   la qualité « Faible » est alors conseillée.
+
+## Lot 5 — caméra anti-collision, apparence, progression longue durée
+
+### Caméra 3e personne qui rentrait dans le décor
+- `CameraRig` teste désormais un `blocker` : raycast court et multi-points (24 échantillons) du
+  point visé vers la position de caméra ; au premier obstacle, la caméra se rapproche
+  progressivement avec une marge de 0,35 m (rapidement si l'obstacle approche, lentement au
+  retour), avec un **plancher de 1,5 m** mesuré depuis la tête du joueur pour ne jamais coller
+  au dos. Le terrain reste un plancher absolu.
+- Obstacles pris en compte dans `Game.camBlocked` : bâtiments (boîtes orientées + débord des
+  toits et auvents, 1,3 m / 2,0 m de marge), pylônes, gares de remontées (toit, mur du fond et
+  murs latéraux ; le quai d'embarquement reste ouvert), arbres et rochers proches
+  (`props.probe`), terrain.
+- `Resorts.ts` : quand la place d'un village tombait sur la gare aval (Les Crêtes), elle est
+  décalée de 26 m en aval de la ligne et **aucun bâtiment n'est placé à moins de 22 m du point
+  d'embarquement** : l'auvent et les râteliers de « Location de skis » ne sont plus au-dessus de
+  l'embarquement du télésiège des Crêtes. Les 3 stations gardent tous leurs bâtiments.
+- 1re personne inchangée (pas de collision). Vérifié en local puis en ligne : téléportation à la
+  gare des Crêtes (caméra dégagée sur le skieur), embarquement à 3e personne (skieur + câble +
+  pylônes visibles), passage en 1re personne (captures `shots/lot5-online-*.png`).
+
+### Personnalisation du personnage
+- Nouvel onglet **Tenues** (Tab → Tenues) : aperçu 3D animé qui tourne (scène et rendu dédiés,
+  `src/ui/LookPreview.ts`, même modèle que dans le jeu avec l'équipement équipé), sélecteur de
+  discipline pour voir skis / planche / voile…, 10 catégories (combinaison avec 4 motifs uni /
+  bandes / diagonale / blocs, veste, pantalon, gants, casque, bonnet, masque, lunettes, sac,
+  écharpe), 53 objets sobres, chacun avec un prix en crédits, un palier de niveau ou inclus.
+- Les matériaux du personnage sont séparés de ceux de l'équipement (`LookMats` dans
+  `models.ts`) : la veste, le pantalon, les gants, le casque ou le bonnet, le masque ou les
+  lunettes, le sac, l'écharpe et le motif sont appliqués aux rigs animés ski et snowboard
+  (`applyLook`, `refreshLook`), donc visibles en jeu, en remontée et en chute ; en 1re personne
+  le corps reste masqué.
+- 15 objets se débloquent par niveau (tenue Nuit 5, tenue Aile d'Or 15, veste Dorée 10,
+  casque Carbone 4, masque Nuit 3, etc.), les autres s'achètent avec les crédits gagnés dans
+  les activités ; l'achat et l'équipement sont immédiats et sauvegardés.
+
+### Progression longue durée (`src/progression/Progression.ts`, `src/character/Look.ts`)
+- **60 niveaux** : XP du niveau *n* = 80 + 25·(n−1) + 1,2·(n−1)² (croissante ; ~79 000 XP pour
+  le niveau 50, ~111 000 pour le niveau 60). XP et crédits sont deux compteurs distincts.
+- **XP** : activités (60 + 60 % des crédits + 20 si record), première descente d'une piste
+  (+60), première remontée (+25), premier sommet en vol (+80), objectifs (+35 à +200).
+- **Crédits selon la performance** : `credits × (0,7 + 0,6 × temps restant / limite)` +
+  **bonus de record** (+50 % des crédits si le temps précédent est battu), affichés dans le
+  message de fin ; un temps moins bon ne rapporte pas de bonus.
+- **Déblocages réels par palier** : activités (`ACTIVITY_LEVEL` : slalom 2, vitesse 3,
+  freeride 4, halfpipe 2, tricks 4, couloir 5, wingsuit 3–5, parapente 4–6, snowmobile 2 ;
+  `startActivity` refuse sinon avec la raison), zones (`ZONE_LEVEL` : décollage wingsuit 3,
+  décollage parapente 4, posé du Pic de l'Aigle 8 — `trySwitch` refuse, la pastille HUD indique
+  « Niveau X requis » et la zone de posé ne fonctionne pas avant le niveau), équipements
+  (`EQUIPMENT_LEVEL` : les 6 objets rares demandent le niveau 3 à 6 en plus des crédits,
+  `EquipmentStore.buy` / `lockReason`), tenues (15 objets par niveau).
+- **Collections** (% visible dans l'onglet Progression, complétion globale du domaine) :
+  pistes parcourues sur 268, remontées sur 7, sommets, records battus, activités terminées sur
+  20, tenues obtenues sur 53.
+- **Objectifs** : 3 objectifs journaliers et 3 défis hebdomadaires tirés de façon déterministe
+  par date (pistes, sauts, activités, remontées, distance, crédits, sommets), récompense
+  annoncée, versée automatiquement à la réalisation, remise à zéro au changement de jour / de
+  semaine.
+- **Records** : temps et nombre de réussites par activité, vitesse max et nombre de descentes
+  par piste (top 8 affiché), 20 activités suivies.
+- **Onglet Progression** : niveau et barre d'XP, crédits, liste de tous les déblocages par
+  palier avec état (Débloqué / Verrouillé — niveau N), collections avec barres et %, objectifs
+  du jour et de la semaine, records.
+
+### Sauvegarde
+- `localStorage` clé `alpine.save.v3`, versionnée (`version: 3`) : XP, crédits, équipements,
+  zones visitées, records, pistes, remontées, sommets, activités, records battus, statistiques,
+  tenues possédées et équipées, objectifs en cours, totaux. Données invalides ou corrompues
+  tolérées (retour à une sauvegarde vierge), mode sans stockage géré.
+- **Migration** : si `alpine.save.v3` est absent mais `alpine.progress.v1` présent, les crédits,
+  records, équipements débloqués et zones visitées sont repris (XP = 80 × activités déjà
+  terminées, records battus = records existants), puis écrits au nouveau format ;
+  l'équipement équipé reste dans `alpine.equip.v1`.
+
+### Tests et vérifications
+- **164 tests / 10 fichiers verts** (`npx vitest run`), dont `tests/lot5.test.ts` (24 tests) :
+  caméra qui se rapproche, plancher, retour progressif, pas de collision en 1re personne,
+  simulation de bâtiment ; courbe d'XP (≥ 50 niveaux, cohérence total/niveau) ; déblocages
+  effectifs (équipement, tenue, activité, zone) ; crédits selon performance + bonus de record ;
+  collections et pourcentages ; objectifs (tirage déterministe, récompense, remise à zéro) ;
+  sauvegarde / rechargement, migration v1, stockage corrompu, mode sans stockage ; apparence
+  (défauts, remplacements, achats) ; onglets HTML. `npx tsc --noEmit` et `npx vite build` OK.
+- Vérifié en ligne sur https://aless-m28.github.io/ski/ (captures `shots/lot5-online-*.png`) :
+  caméra dégagée à l'embarquement du télésiège des Crêtes et après téléportation à la gare,
+  passage en 1re personne, tenue achetée visible sur le skieur en jeu, activité menée jusqu'au
+  bout (crédits + XP + record), activité verrouillée refusée, niveau et déblocages qui
+  progressent, progression et apparence conservées après rechargement de la page, onglet
+  Pistes (268 pistes, filtre Rouge → 143, sélection sur la carte, bouton Aller).
+- Non vérifié en ligne : aucune partie de snowboard / wingsuit / parapente / luge / snowmobile
+  avec la nouvelle apparence (le code d'application est commun à tous les modèles, seuls ski et
+  snowboard ont des matériaux d'apparence dédiés) ; le vol vers le Pic de l'Aigle avant et
+  après le niveau 8 ; la migration d'une vraie sauvegarde v1 sur le site (testée en unitaire).
+
+### Reste à faire (lots suivants)
+- GPS et carte avancée (itinéraires, waypoints, relief ombré, recherche).
+- Sauvegarde IndexedDB complète (plusieurs profils, données volumineuses, historique) et
+  export / import de sauvegarde.
+- Commandes configurables (toutes actions, souris, manette), météo (neige qui tombe, vent,
+  brouillard), cycle jour / nuit, son et musique, optimisation (workers, occlusion, compression),
+  autres disciplines (VTT, speed riding, patinage, escalade, alpinisme, tyroliennes).
+- Apparence sur les modèles non animés (wingsuit, parapente, luge, snowmobile) : aujourd'hui
+  seuls les rigs ski et snowboard portent les matériaux d'apparence ; ces disciplines gardent
+  les couleurs de l'équipement.
