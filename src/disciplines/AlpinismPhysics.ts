@@ -62,7 +62,8 @@ export const ALP = {
   restRegen: 5.5,
   iceDrainMul: 1.45,
   slipMax: 1,
-  fallSlide: 1200,
+  /** Vitesse initiale de glissade apres une chute (m/s) : glisse quelques metres, pas des kilometres. */
+  fallSlide: 12,
   recoverDelay: 0.6,
   autoRecover: 2.6,
 } as const;
@@ -266,7 +267,7 @@ export class AlpinismPhysics implements Controller<AlpinismState> {
     let moving = false;
     if (s.climbing) {
       // Escalade : prise par prise. On avance dans la direction du regard, moins vite
-      // sur la glace, en consommant de l'endurance.
+      // sur la glace, en consommant l'endurance.
       const ice = s.snow === 'ice' || steep ? 1 : 0;
       const rate = ALP.climbTurnRate;
       s.yaw = wrapAngle(s.yaw - steerIn * rate * dt);
@@ -299,7 +300,11 @@ export class AlpinismPhysics implements Controller<AlpinismState> {
         return;
       }
       if (s.stamina <= 0 && moving) {
+        // La chute part du point ou l'on etait avant le pas (pas dans le vide).
+        s.pos.x = ox;
+        s.pos.z = oz;
         this.fall(s, 'Chute — endurance épuisée');
+        s.pos.y = T.heightAt(s.pos.x, s.pos.z);
         s.speed = Math.hypot(s.vel.x, s.vel.z);
         return;
       }
@@ -331,7 +336,11 @@ export class AlpinismPhysics implements Controller<AlpinismState> {
       s.speed = moving ? ALP.walkSpeed * slopeSlow : 0;
       // Terrain trop raide a pied hors voie : on glisse et on chute.
       if (s.slopeAngle > 1.0 && moving && this.grace <= 0) {
+        // Chute sur place : on revient au point de depart du pas, puis on glisse un peu.
+        s.pos.x = ox;
+        s.pos.z = oz;
         this.fall(s, 'Chute — pente trop raide, empruntez une voie');
+        s.pos.y = T.heightAt(s.pos.x, s.pos.z);
         s.speed = Math.hypot(s.vel.x, s.vel.z);
         return;
       }
