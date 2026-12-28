@@ -5,7 +5,11 @@ import type { CameraMode } from '../core/Settings';
 import { clamp, damp, wrapAngle } from '../world/Random';
 
 const tmpPos = new THREE.Vector3();
+const cand = new THREE.Vector3();
 const look = new THREE.Vector3();
+
+/** Hauteurs de repli (radians ajoutes a l'inclinaison) essayees quand la vue visee est bloquee. */
+const RISE_STEPS = [0, 0.25, 0.5, 0.75, 1.0, 1.25];
 
 /**
  * Camera du joueur : 3e personne, 1re personne, rapprochee, dynamique,
@@ -13,6 +17,11 @@ const look = new THREE.Vector3();
  * La souris orbite autour du joueur (ou tourne la tete en 1re personne),
  * la molette zoome. Le passage d'une vue a l'autre est lisse (glissement +
  * fondu du champ de vision), sans tremblement.
+ *
+ * Collision : le `blocker` decrit les volumes occupes (elargis d'une marge de
+ * securite cote jeu). La camera cherche le long du segment joueur -> position
+ * visee le dernier point libre ; si la vue visee est bloquee, elle essaie des
+ * positions plus hautes (au-dessus de l'obstacle) et garde la premiere degagee.
  */
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
@@ -22,14 +31,17 @@ export class CameraRig {
   /** Decalage lateral (m) de la camera en vues 3e personne (ex. pendant une remontee). */
   lateral = 0;
   /**
-   * Test d'obstacle (batiments, pylones, arbres, rochers) : vrai si le point
-   * (x, y, z) est occupe. La camera se rapproche du joueur avant de le percuter.
+   * Test d'obstacle (batiments, pylones, arbres, rochers, panneaux) : vrai si le point
+   * (x, y, z) est occupe. Les volumes sont elargis cote jeu d'au moins 1 m pour
+   * garder une distance de securite autour de l'objet.
    */
   blocker: ((x: number, y: number, z: number) => boolean) | null = null;
   /** Plancher (m) : la camera ne colle jamais au dos du joueur. */
-  minDist = 1.5;
+  minDist = 1.6;
   /** Fraction libre courante de la distance visee (1 = degage, plus petit = rapproche). */
   private free = 1;
+  /** Repli vertical courant (radians ajoutes a l'inclinaison) pour passer au-dessus d'un obstacle. */
+  private rise = 0;
 
   private yawOffset = 0;
   private pitchOffset = 0.24;
@@ -70,6 +82,8 @@ export class CameraRig {
     this.fpYawOffset = 0;
     this.fpPitch = 0.02;
     this.lateral = 0;
+    this.rise = 0;
+    this.free = 1;
     this.init = false;
   }
 
@@ -99,10 +113,15 @@ export class CameraRig {
     return this.free;
   }
 
+  /** Repli vertical courant en radians (0 = pas de repli). */
+  get riseOffset(): number {
+    return this.rise;
+  }
+
   /**
    * Fraction libre entre le point vise et la position desiree : balaye le
    * segment sur plusieurs points et renvoie la fraction avant le premier
-   * obstacle (marge de 0,35 m), sans descendre sous le plancher.
+   * obstacle (marge de 0,45 m), sans descendre sous le plancher.
    */
   private freeFraction(origin: THREE.Vector3, to: THREE.Vector3): number {
     const blocker = this.blocker;
@@ -117,7 +136,7 @@ export class CameraRig {
       const t = i / n;
       const d = full * t;
       if (blocker(origin.x + dx * t, origin.y + dy * t, origin.z + dz * t)) {
-        const safe = Math.max(this.minDist, d - full / n - 0.35);
+        const safe = Math.max(this.minDist, d - full / n - 0.45);
         return Math.min(1, safe / full);
       }
     }
@@ -188,25 +207,64 @@ export class CameraRig {
       // Lissage des parametres de vue : le passage d'une vue a l'autre glisse.
       this.curDist = damp(this.curDist, dist, posRate * 0.9, dt);
       this.curPitch = damp(this.curPitch, pitch, 7, dt);
-      const cp = Math.cos(this.curPitch);
-      const sp = Math.sin(this.curPitch);
       const tx = s.pos.x;
       const ty = s.pos.y + 1.35;
       const tz = s.pos.z;
-      const px = tx + Math.sin(ang) * cp * this.curDist;
-      let py = ty + sp * this.curDist;
-      const pz = tz + Math.cos(ang) * cp * this.curDist;
-      const minY = this.terrain.heightAt(px, pz) + 0.7;
-      if (py < minY) py = minY;
-      desired = new THREE.Vector3(px, py, pz);
-      if (this.lateral !== 0) {
-        // Decale la camera sur le cote (droite du cap) pour ne pas traverser le cable.
-        desired.x += Math.cos(s.yaw) * this.lateral;
-        desired.z -= Math.sin(s.yaw) * this.lateral;
-      }
+      const d = this.curDist;
+      const sinAng = Math.sin(ang);
+      const cosAng = Math.cos(ang);
+      // Position de camera pour une inclinaison donnee (pitch de base + repli).
+      const place = (riseAdd: number, out: THREE.Vector3): THREE.Vector3 => {
+        const p = clamp(this.curPitch + riseAdd, -0.15, 1.5);
+        const cp = Math.cos(p);
+        const sp = Math.sin(p);
+        const px = tx + sinAng * cp * d;
+        let py = ty + sp * d;
+        const pz = tz + cosAng * cp * d;
+        const minY = this.terrain.heightAt(px, pz) + 0.7;
+        if (py < minY) py = minY;
+        out.set(px, py, pz);
+        if (this.lateral !== 0) {
+          // Decale la camera sur le cote (droite du cap) pour ne pas traverser le cable.
+          out.x += Math.cos(s.yaw) * this.lateral;
+          out.z -= Math.sin(s.yaw) * this.lateral;
+        }
+        return out;
+      };
       // Anticipation : la camera regarde legerement devant le joueur, plus loin en drone.
       const ahead = this.mode === 'drone' ? 4 : 1.2;
       target = new THREE.Vector3(tx + fx * ahead, ty + (this.mode === 'cinematic' || this.mode === 'drone' ? 0.2 : 0.1), tz + fz * ahead);
+
+      // Choix de la hauteur : si le trajet vise est bloque, on essaie des positions
+      // plus hautes (au-dessus de l'obstacle) et on retient la premiere totalement
+      // degagee. Si aucune position n'est degagee (mur infini), on reste au ras du
+      // joueur (plancher minDist) au lieu de monter derriere l'obstacle.
+      let wantRise = 0;
+      if (this.blocker) {
+        place(0, cand);
+        const baseF = this.freeFraction(target, cand);
+        const safeDist = baseF * cand.distanceTo(target);
+        // Camera « collee » (obstacle proche : moins de ~2 m de recul libre) : on
+        // cherche une position plus haute, totalement degagee. Un obstacle lointain
+        // (mur a 3 m ou plus) garde le rapprochement classique le long du segment.
+        if (baseF < 0.999 && safeDist <= this.minDist + 0.4) {
+          for (const r of RISE_STEPS) {
+            if (r === 0) continue;
+            place(r, cand);
+            if (this.freeFraction(target, cand) >= 0.999) {
+              wantRise = r;
+              break;
+            }
+          }
+        }
+        // Le repli redescend plus lentement qu'il ne monte (pas de saut visuel).
+        this.rise = damp(this.rise, wantRise, wantRise > this.rise ? 10 : 3, dt);
+        if (this.rise < 0.01) this.rise = 0;
+        if (Math.abs(this.rise - wantRise) < 0.01) this.rise = wantRise;
+      } else {
+        this.rise = 0;
+      }
+      desired = place(this.rise, new THREE.Vector3());
     }
 
     if (!this.init) {
@@ -227,9 +285,9 @@ export class CameraRig {
     look.copy(this.smoothTarget);
     if (this.mode !== 'fp' && this.blocker) {
       // Collision camera : rapprochement progressif le long du segment vise -> camera.
-      const target = this.freeFraction(look, tmpPos);
+      const tgt = this.freeFraction(look, tmpPos);
       // Rapprochement rapide (pas de penetration), eloignement progressif (retour lisse).
-      this.free = target < this.free ? damp(this.free, target, 30, dt) : damp(this.free, target, 3.2, dt);
+      this.free = tgt < this.free ? damp(this.free, tgt, 30, dt) : damp(this.free, tgt, 3.2, dt);
       if (this.free > 0.999) this.free = 1;
       if (this.free < 0.02) this.free = 0;
       tmpPos.lerpVectors(look, tmpPos, this.free);

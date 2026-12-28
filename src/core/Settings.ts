@@ -1,6 +1,20 @@
 import type { Quality } from '../world/TerrainStreamer';
 import { DISCIPLINE_IDS, type DisciplineId } from '../disciplines/types';
 import type { PostOptions } from '../render/PostFX';
+import {
+  ACTIONS,
+  UNBINDABLE_KEYS,
+  actionLabel,
+  defaultBindings,
+  defaultPadBindings,
+  keyLabelFor,
+  normalizeBindings,
+  normalizePadBindings,
+  type ActionId,
+  type Bindings,
+  type KeyboardLayout,
+  type PadBindings,
+} from './Actions';
 
 export type QualityName = 'low' | 'medium' | 'high' | 'ultra';
 
@@ -96,7 +110,10 @@ export const DEFAULT_DISCIPLINE_KEYS: Record<DisciplineId, string> = {
   snowmobile: 'Digit6',
 };
 
-/** Touches reservees aux commandes du jeu (interdites pour les raccourcis de discipline). */
+/**
+ * Touches historiquement reservees (touches de commandes du jeu).
+ * Conservé pour compatibilité : seules Escape et les codes inconnus ne sont plus assignables.
+ */
 export const RESERVED_KEYS = new Set([
   'Escape',
   'Tab',
@@ -125,25 +142,60 @@ export const RESERVED_KEYS = new Set([
 
 export type KeyMap = Record<DisciplineId, string>;
 
+export interface GamepadSettings {
+  enabled: boolean;
+  /** Zone morte des sticks (0.05 a 0.5). */
+  deadzone: number;
+  /** Sensibilite du stick droit pour la camera (0.2 a 3). */
+  sensitivity: number;
+  /** Inverse l'axe Y du stick droit. */
+  invertY: boolean;
+  /** Vibrations si la manette les prend en charge. */
+  vibrate: boolean;
+  /** Boutons par action (remappage manette separe du clavier). */
+  bindings: PadBindings;
+}
+
 export interface SettingsData {
   quality: QualityName;
   camera: CameraMode;
   /** Sensibilite souris (0.2 a 3). */
   sensitivity: number;
-  /** Raccourcis personnalises des disciplines. */
+  /** Inverse l'axe Y de la souris. */
+  invertY: boolean;
+  /** Profil de clavier : change les libelles des touches affichees. */
+  keyboardLayout: KeyboardLayout;
+  /** Toutes les actions et leurs touches (codes physiques). */
+  bindings: Bindings;
+  /** Raccourcis des disciplines (derive de bindings, garde pour compatibilite). */
   keys: KeyMap;
+  gamepad: GamepadSettings;
+  /** Mini-carte affichee en jeu. */
+  minimap: boolean;
 }
 
-const STORAGE_KEY = 'alpine.settings.v1';
+/** Reglages v2 (separes de la sauvegarde de progression). */
+const STORAGE_KEY = 'alpine.settings.v2';
+/** Anciens reglages v1 (lus une fois pour migrer). */
+const LEGACY_KEY = 'alpine.settings.v1';
 
-/** Reglages locaux (localStorage, aucun serveur). */
-export class Settings {
-  data: SettingsData = {
+function defaultData(): SettingsData {
+  return {
     quality: 'medium',
     camera: 'third',
     sensitivity: 1,
+    invertY: false,
+    keyboardLayout: 'azerty',
+    bindings: defaultBindings(),
     keys: { ...DEFAULT_DISCIPLINE_KEYS },
+    gamepad: { enabled: true, deadzone: 0.2, sensitivity: 1, invertY: false, vibrate: true, bindings: defaultPadBindings() },
+    minimap: true,
   };
+}
+
+/** Reglages locaux (localStorage, aucun serveur), persistes separement des sauvegardes. */
+export class Settings {
+  data: SettingsData = defaultData();
 
   constructor() {
     this.load();
@@ -152,31 +204,62 @@ export class Settings {
   load(): void {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
+      if (!raw) {
+        this.loadLegacy();
+        return;
+      }
       const parsed = JSON.parse(raw) as Partial<SettingsData>;
       if (parsed.quality && parsed.quality in QUALITY_PRESETS) this.data.quality = parsed.quality;
       if (parsed.camera && CAMERA_MODES.some((c) => c.id === parsed.camera)) this.data.camera = parsed.camera;
       if (typeof parsed.sensitivity === 'number' && parsed.sensitivity >= 0.2 && parsed.sensitivity <= 3) {
         this.data.sensitivity = parsed.sensitivity;
       }
+      if (typeof parsed.invertY === 'boolean') this.data.invertY = parsed.invertY;
+      if (parsed.keyboardLayout === 'azerty' || parsed.keyboardLayout === 'qwerty') this.data.keyboardLayout = parsed.keyboardLayout;
+      if (typeof parsed.minimap === 'boolean') this.data.minimap = parsed.minimap;
+      this.data.bindings = normalizeBindings(parsed.bindings);
       if (parsed.keys && typeof parsed.keys === 'object') {
-        const seen = new Set<string>();
         for (const d of DISCIPLINE_IDS) {
           const code = (parsed.keys as Partial<KeyMap>)[d];
-          if (typeof code === 'string' && code.length > 0 && !seen.has(code) && !RESERVED_KEYS.has(code)) {
-            this.data.keys[d] = code;
-            seen.add(code);
-          } else {
-            const def = DEFAULT_DISCIPLINE_KEYS[d];
-            if (!seen.has(def)) {
-              this.data.keys[d] = def;
-              seen.add(def);
-            }
+          const bound = this.data.bindings[`disc:${d}` as ActionId];
+          if (typeof code === 'string' && !UNBINDABLE_KEYS.has(code) && bound.length === 0) {
+            this.data.bindings[`disc:${d}` as ActionId] = [code];
           }
         }
       }
+      this.syncDisciplineKeys();
+      const gp = parsed.gamepad as Partial<GamepadSettings> | undefined;
+      if (gp && typeof gp === 'object') {
+        if (typeof gp.enabled === 'boolean') this.data.gamepad.enabled = gp.enabled;
+        if (typeof gp.deadzone === 'number' && gp.deadzone >= 0.05 && gp.deadzone <= 0.5) this.data.gamepad.deadzone = gp.deadzone;
+        if (typeof gp.sensitivity === 'number' && gp.sensitivity >= 0.2 && gp.sensitivity <= 3) this.data.gamepad.sensitivity = gp.sensitivity;
+        if (typeof gp.invertY === 'boolean') this.data.gamepad.invertY = gp.invertY;
+        if (typeof gp.vibrate === 'boolean') this.data.gamepad.vibrate = gp.vibrate;
+        this.data.gamepad.bindings = normalizePadBindings(gp.bindings);
+      }
     } catch {
       // stockage indisponible : on garde les valeurs par defaut
+    }
+  }
+
+  /** Migration depuis les reglages v1 (qualite, camera, sensibilite, raccourcis de discipline). */
+  private loadLegacy(): void {
+    try {
+      const raw = window.localStorage.getItem(LEGACY_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { quality?: QualityName; camera?: CameraMode; sensitivity?: number; keys?: Partial<KeyMap> };
+      if (parsed.quality && parsed.quality in QUALITY_PRESETS) this.data.quality = parsed.quality;
+      if (parsed.camera && CAMERA_MODES.some((c) => c.id === parsed.camera)) this.data.camera = parsed.camera;
+      if (typeof parsed.sensitivity === 'number' && parsed.sensitivity >= 0.2 && parsed.sensitivity <= 3) {
+        this.data.sensitivity = parsed.sensitivity;
+      }
+      if (parsed.keys && typeof parsed.keys === 'object') {
+        this.data.bindings = normalizeBindings(null, parsed.keys);
+        this.syncDisciplineKeys();
+      }
+      this.save();
+    } catch {
+      // ignore
     }
   }
 
@@ -188,23 +271,122 @@ export class Settings {
     }
   }
 
-  /** Change le raccourci d'une discipline. Refuse si la touche est reservee ou deja prise. */
-  setKey(d: DisciplineId, code: string): { ok: boolean; reason?: string } {
-    if (RESERVED_KEYS.has(code)) return { ok: false, reason: 'Touche réservée aux commandes du jeu' };
-    for (const other of DISCIPLINE_IDS) {
-      if (other !== d && this.data.keys[other] === code) return { ok: false, reason: 'Touche déjà utilisée' };
+  private syncDisciplineKeys(): void {
+    for (const d of DISCIPLINE_IDS) {
+      const k = this.data.bindings[`disc:${d}` as ActionId][0];
+      if (k) this.data.keys[d] = k;
     }
-    this.data.keys[d] = code;
+  }
+
+  /** Libelle d'une touche selon le profil de clavier courant. */
+  keyLabel(code: string): string {
+    return keyLabelFor(code, this.data.keyboardLayout);
+  }
+
+  /** Touches liees a une action (codes physiques). */
+  actionCodes(id: ActionId): string[] {
+    return this.data.bindings[id] ?? [];
+  }
+
+  /** Action liee a un code physique, ou null. */
+  actionForCode(code: string): ActionId | null {
+    for (const a of ACTIONS) {
+      if (this.data.bindings[a.id].includes(code)) return a.id;
+    }
+    return null;
+  }
+
+  /** Toutes les touches liees a une action (pour prevenir les raccourcis navigateur). */
+  allBoundCodes(): string[] {
+    const out: string[] = [];
+    for (const a of ACTIONS) for (const c of this.data.bindings[a.id]) out.push(c);
+    return out;
+  }
+
+  /**
+   * Change la touche d'une action (slot 0 ou 1). Refuse si la touche est
+   * interdite ou deja utilisee par une autre action (conflit).
+   */
+  setActionKey(id: ActionId, slot: number, code: string): { ok: boolean; reason?: string } {
+    if (UNBINDABLE_KEYS.has(code)) return { ok: false, reason: 'Touche non assignable (Échap est réservé)' };
+    const other = this.actionForCode(code);
+    if (other && other !== id) return { ok: false, reason: `Conflit : ${this.keyLabel(code)} est déjà utilisé par « ${actionLabel(other)} »` };
+    const cur = this.data.bindings[id].slice();
+    const idx = slot === 0 ? 0 : 1;
+    // Retire la touche du meme slot ou d'un autre slot de la meme action, puis place-la.
+    const cleaned = cur.filter((c) => c !== code);
+    while (cleaned.length < idx) cleaned.push('');
+    cleaned[idx] = code;
+    const next: string[] = [];
+    for (const c of cleaned) if (c && !UNBINDABLE_KEYS.has(c) && !next.includes(c)) next.push(c);
+    this.data.bindings[id] = next.slice(0, 2);
+    if (id.startsWith('disc:')) this.syncDisciplineKeys();
     this.save();
     return { ok: true };
   }
+
+  /** Retire une touche d'une action (sans toucher aux autres actions). */
+  clearActionKey(id: ActionId, slot: number): void {
+    const cur = this.data.bindings[id].slice();
+    cur.splice(slot, 1);
+    this.data.bindings[id] = cur;
+    if (id.startsWith('disc:')) this.syncDisciplineKeys();
+    this.save();
+  }
+
+  /** Remet toutes les touches par defaut. */
+  resetBindings(): void {
+    this.data.bindings = defaultBindings();
+    this.syncDisciplineKeys();
+    this.save();
+  }
+
+  /** Change le profil de clavier (les codes physiques restent les memes ; les libelles changent). */
+  setLayout(layout: KeyboardLayout): void {
+    this.data.keyboardLayout = layout;
+    this.save();
+  }
+
+  /** Change un bouton de manette pour une action (remappage manette separe). */
+  setPadKey(id: ActionId, slot: number, button: number): { ok: boolean; reason?: string } {
+    if (!Number.isInteger(button) || button < 0 || button > 31) return { ok: false, reason: 'Bouton de manette invalide' };
+    for (const a of ACTIONS) {
+      if (a.id !== id && this.data.gamepad.bindings[a.id].includes(button)) {
+        return { ok: false, reason: `Conflit : ${this.padLabel(button)} est déjà utilisé par « ${actionLabel(a.id)} »` };
+      }
+    }
+    const cur = this.data.gamepad.bindings[id].filter((b) => b !== button);
+    const idx = slot === 0 ? 0 : 1;
+    while (cur.length < idx) cur.push(-1);
+    cur[idx] = button;
+    this.data.gamepad.bindings[id] = cur.filter((b) => b >= 0).slice(0, 2);
+    this.save();
+    return { ok: true };
+  }
+
+  clearPadKey(id: ActionId, slot: number): void {
+    const cur = this.data.gamepad.bindings[id].slice();
+    cur.splice(slot, 1);
+    this.data.gamepad.bindings[id] = cur;
+    this.save();
+  }
+
+  resetPadBindings(): void {
+    this.data.gamepad.bindings = defaultPadBindings();
+    this.save();
+  }
+
+  padLabel(button: number): string {
+    return padButtonLabelSafe(button);
+  }
 }
 
-/** Libelle court d'une touche (pour l'affichage). */
+function padButtonLabelSafe(index: number): string {
+  const labels = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Vue', 'Menu', 'L3', 'R3', 'Croix ↑', 'Croix ↓', 'Croix ←', 'Croix →', 'Croix'];
+  return labels[index] ?? `Bouton ${index}`;
+}
+
+/** Libelle court d'une touche (pour l'affichage), profil AZERTY par defaut. */
 export function keyLabel(code: string): string {
-  if (code.startsWith('Digit')) return code.slice(5);
-  if (code.startsWith('Numpad')) return `NP${code.slice(6)}`;
-  if (code.startsWith('Key')) return code.slice(3);
-  if (code.startsWith('F') && /^F\d+$/.test(code)) return code;
-  return code.replace('Left', '').replace('Right', '').replace('Arrow', '') || code;
+  return keyLabelFor(code, 'azerty');
 }
