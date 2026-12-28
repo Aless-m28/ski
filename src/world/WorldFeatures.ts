@@ -151,6 +151,84 @@ function findFlat(
   return best;
 }
 
+/**
+ * Cherche un emplacement carrossable (pente comprise entre minDeg et maxDeg, avec un
+ * denivele suffisant en aval) autour de (cx, cz). Sert aux zones VTT : une zone posee
+ * sur une paroi (> 49 degres) ferait chuter le joueur des la teleportation.
+ */
+function findRideable(
+  hf: Heightfield,
+  cx: number,
+  cz: number,
+  rMin: number,
+  rMax: number,
+  minDeg: number,
+  maxDeg: number,
+  preferDeg: number,
+  avoid: Array<{ x: number; z: number }> = [],
+  minDist = 0,
+  corridorM = 200,
+  corridorMaxDeg = 32,
+): { x: number; z: number; h: number; tan: number } | null {
+  const sc = { h: 0, lake: false, massifIdx: -1, massifD: 1, ridge: 0, glacier: 0 };
+  const sc2 = { h: 0, lake: false, massifIdx: -1, massifD: 1, ridge: 0, glacier: 0 };
+  const minTan = Math.tan((minDeg * Math.PI) / 180);
+  const maxTan = Math.tan((maxDeg * Math.PI) / 180);
+  const prefTan = Math.tan((preferDeg * Math.PI) / 180);
+  const corridorMax = (corridorMaxDeg * Math.PI) / 180;
+  let best: { x: number; z: number; h: number; tan: number } | null = null;
+  let bestScore = Infinity;
+  for (let ri = 0; ri <= 16; ri++) {
+    const r = rMin + ((rMax - rMin) * ri) / 16;
+    for (let ai = 0; ai < 28; ai++) {
+      const a = (ai / 28) * Math.PI * 2 + ri * 0.41;
+      const x = cx + Math.cos(a) * r;
+      const z = cz + Math.sin(a) * r;
+      if (!inDomain(x, z)) continue;
+      hf.coreAt(x, z, sc);
+      if (sc.lake) continue;
+      const n = hf.normalAt(x, z);
+      const tanS = Math.sqrt(Math.max(0, 1 - n.y * n.y)) / Math.max(0.05, n.y);
+      if (tanS < minTan || tanS > maxTan) continue;
+      if (avoid.some((p) => Math.hypot(p.x - x, p.z - z) < minDist)) continue;
+      const d = downhillAt(hf, x, z);
+      const fx = Math.sin(d.yaw);
+      const fz = Math.cos(d.yaw);
+      // Corridor de descente : toute la ligne de pente doit rester carrossable.
+      let ok = true;
+      for (let dist = 15; dist <= corridorM && ok; dist += 15) {
+        const px = x + fx * dist;
+        const pz = z + fz * dist;
+        if (!inDomain(px, pz)) {
+          ok = false;
+          break;
+        }
+        hf.coreAt(px, pz, sc2);
+        if (sc2.lake || downhillAt(hf, px, pz).slope > corridorMax) {
+          ok = false;
+          break;
+        }
+        // Emprise laterale (portes a +-8 m).
+        for (const lat of [-10, 10]) {
+          if (downhillAt(hf, px - fz * lat, pz + fx * lat).slope > corridorMax) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (!ok) continue;
+      const drop = sc.h - hf.heightAt(x + fx * 120, z + fz * 120);
+      if (drop < 14) continue;
+      const score = Math.abs(tanS - prefTan) * 60 + r * 0.03 - Math.min(drop, 60) * 0.05;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x, z, h: sc.h, tan: tanS };
+      }
+    }
+  }
+  return best;
+}
+
 /** Construit tous les sites, modules et courants du monde (deterministe). */
 export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFeatures {
   const rnd = mulberry32(WORLD.seed ^ 0x5eed2);
@@ -445,10 +523,23 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
     const cl = (v: number, lo: number, hi: number): number => clamp(v, lo, hi);
     const dom = MAXP - 200;
 
-    // --- VTT : 3 zones balisees (station, foret, descente) ---
-    const vttStation = { x: cl(anchor.x + rightX * 95, -dom, dom), z: cl(anchor.z + rightZ * 95, -dom, dom) };
-    const vttForet = { x: cl(spawn.x + fwdX * 70 - rightX * 150, -dom, dom), z: cl(spawn.z + fwdZ * 70 - rightZ * 150, -dom, dom) };
-    const vttDescente = { x: cl(anchor.x + pf.x * 300 + rightX * 40, -dom, dom), z: cl(anchor.z + pf.z * 300 + rightZ * 40, -dom, dom) };
+    // --- VTT : 3 zones balisees (station, foret, descente), toutes sur des pentes carrossables ---
+    const vttStationSpot = findRideable(hf, anchor.x, anchor.z, 60, 420, 6, 20, 12);
+    const vttStation = vttStationSpot
+      ? { x: cl(vttStationSpot.x, -dom, dom), z: cl(vttStationSpot.z, -dom, dom) }
+      : { x: cl(anchor.x + rightX * 95, -dom, dom), z: cl(anchor.z + rightZ * 95, -dom, dom) };
+    const foretCx = spawn.x + fwdX * 70 - rightX * 150;
+    const foretCz = spawn.z + fwdZ * 70 - rightZ * 150;
+    const vttForetSpot = findRideable(hf, foretCx, foretCz, 0, 420, 8, 22, 14, [vttStation], 220);
+    const vttForet = vttForetSpot
+      ? { x: cl(vttForetSpot.x, -dom, dom), z: cl(vttForetSpot.z, -dom, dom) }
+      : { x: cl(foretCx, -dom, dom), z: cl(foretCz, -dom, dom) };
+    const descCx = anchor.x + pf.x * 300 + rightX * 40;
+    const descCz = anchor.z + pf.z * 300 + rightZ * 40;
+    const vttDescSpot = findRideable(hf, descCx, descCz, 0, 520, 12, 26, 19, [vttStation, vttForet], 260);
+    const vttDescente = vttDescSpot
+      ? { x: cl(vttDescSpot.x, -dom, dom), z: cl(vttDescSpot.z, -dom, dom) }
+      : { x: cl(descCx, -dom, dom), z: cl(descCz, -dom, dom) };
     areas.push(
       { id: 'vtt-station', kind: 'vtt-piste', name: 'Piste VTT de la station', x: vttStation.x, z: vttStation.z, r: 100 },
       { id: 'vtt-foret', kind: 'vtt-foret', name: 'Sentier VTT de la forêt', x: vttForet.x, z: vttForet.z, r: 110 },
@@ -464,6 +555,8 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
         const x = spawn.x + Math.cos(a) * rr;
         const z = spawn.z + Math.sin(a) * rr;
         if (!inDomain(x, z) || Math.abs(x) > dom || Math.abs(z) > dom) continue;
+        // Laisse le point de depart (ski) hors des zones de speed riding.
+        if (Math.hypot(x - spawn.x, z - spawn.z) < 340) continue;
         const sc = { h: 0, lake: false, massifIdx: -1, massifD: 1, ridge: 0, glacier: 0 };
         hf.coreAt(x, z, sc);
         if (sc.lake) continue;
@@ -475,6 +568,34 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
         if (drop < 38) continue;
         // Evite les faux plats en aval immediat.
         if (hf.heightAt(x + fx * 60, z + fz * 60) > hf.heightAt(x, z) - 12) continue;
+        // Corridor de glisse : les 175 m de la pente (portes de l'activite) restent
+        // skiables, sans paroi ni faux plat.
+        let okS = true;
+        for (let dist = 15; dist <= 175 && okS; dist += 15) {
+          const px = x + fx * dist;
+          const pz = z + fz * dist;
+          if (!inDomain(px, pz)) {
+            okS = false;
+            break;
+          }
+          hf.coreAt(px, pz, sc);
+          if (sc.lake) {
+            okS = false;
+            break;
+          }
+          const sl = downhillAt(hf, px, pz).slope;
+          if (sl < 0.1 || sl > 0.68) {
+            okS = false;
+            break;
+          }
+          for (const lat of [-10, 10]) {
+            if (downhillAt(hf, px - fz * lat, pz + fx * lat).slope > 0.72) {
+              okS = false;
+              break;
+            }
+          }
+        }
+        if (!okS) continue;
         const score = drop * 0.04 + d.slope * 8 - Math.abs(d.slope - 0.42) * 6;
         srSlopes.push({ x, z, score });
       }
@@ -500,7 +621,7 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
     let lake: { x: number; z: number; r: number } | null = null;
     {
       const sc = { h: 0, lake: false, massifIdx: -1, massifD: 1, ridge: 0, glacier: 0 };
-      outerLake: for (let ring = 2; ring <= 30; ring++) {
+      outerLake: for (let ring = 2; ring <= 80; ring++) {
         const rr = ring * 80;
         for (let ai = 0; ai < 32; ai++) {
           const a = (ai / 32) * Math.PI * 2 + ring * 0.17;
@@ -509,6 +630,8 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
           if (!inDomain(x, z) || Math.abs(x) > dom || Math.abs(z) > dom) continue;
           hf.coreAt(x, z, sc);
           if (!sc.lake) continue;
+          // Lac de glace plat : pente douce au centre.
+          if (hf.normalAt(x, z).y < 0.93) continue;
           // Rayon du lac dans 8 directions.
           let minR = 400;
           for (let k = 0; k < 8; k++) {
@@ -521,8 +644,8 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
             }
             if (d < minR) minR = d;
           }
-          if (minR < 55) continue;
-          lake = { x, z, r: Math.min(170, Math.max(55, minR * 0.85)) };
+          if (minR < 80) continue;
+          lake = { x, z, r: Math.min(170, Math.max(80, minR * 0.85)) };
           break outerLake;
         }
       }
