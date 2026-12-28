@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { TerrainLike } from '../physics/Terrain';
 import type { RigState } from '../disciplines/types';
 import type { Model, Slots } from './models';
+import type { LookStyle } from '../character/Look';
 import { clamp, damp } from '../world/Random';
 
 /**
@@ -54,6 +55,8 @@ export interface PoseDebug {
 export interface AnimatedModel extends Model {
   setInput(i: AnimInput): void;
   pose(): PoseDebug;
+  /** Reapplique l'apparence (sac, masque, casque, echarpe, motif) aux maillages. */
+  refreshLook?(): void;
 }
 
 export const Y = new THREE.Vector3(0, 1, 0);
@@ -132,6 +135,10 @@ export class Body {
   private readonly ballGeo = new THREE.SphereGeometry(1, 10, 8);
   readonly joints: Record<string, THREE.Mesh> = {};
   readonly scarf: THREE.Mesh[] = [];
+  private packMesh!: THREE.Mesh;
+  private helmetMesh!: THREE.Mesh;
+  private gogglesMesh!: THREE.Mesh;
+  private strapMesh!: THREE.Mesh;
   private readonly scarfPts: THREE.Vector3[] = [];
   private readonly scarfPrev: THREE.Vector3[] = [];
   private scarfInit = false;
@@ -147,6 +154,7 @@ export class Body {
     boot: THREE.Material;
     pole: THREE.Material;
     scarf: THREE.Material;
+    pack?: THREE.Material;
   }) {
     const add = (name: string, mat: THREE.Material, ball = false): THREE.Mesh => {
       const mesh = new THREE.Mesh(ball ? this.ballGeo : this.segGeo, mat);
@@ -199,10 +207,11 @@ export class Body {
     chest.castShadow = true;
     this.g.add(chest);
     this.joints.chest = chest;
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.38, 0.14), m.pants);
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.38, 0.14), m.pack ?? m.pants);
     pack.castShadow = true;
     this.g.add(pack);
     this.joints.pack = pack;
+    this.packMesh = pack;
     const head = new THREE.Group();
     const face = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), m.skin);
     face.castShadow = true;
@@ -211,12 +220,15 @@ export class Body {
     helmet.position.set(0, 0.028, -0.008);
     helmet.castShadow = true;
     head.add(helmet);
+    this.helmetMesh = helmet;
     const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.085, 0.075), m.lens);
     goggles.position.set(0, 0.02, 0.108);
     head.add(goggles);
+    this.gogglesMesh = goggles;
     const strap = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.28), m.accent);
     strap.position.set(0, 0.024, 0);
     head.add(strap);
+    this.strapMesh = strap;
     this.g.add(head);
     this.joints.head = head as unknown as THREE.Mesh;
     // Echarpe : 4 anneaux dynamiques.
@@ -235,6 +247,21 @@ export class Body {
       this.g.add(basket);
       this.joints[n + 'Basket'] = basket;
     }
+  }
+
+  /** Apparence : sac, masque/lunettes, casque ou bonnet, echarpe, motif de combinaison. */
+  applyLook(style: LookStyle): void {
+    this.packMesh.visible = style.packOn;
+    this.gogglesMesh.visible = style.gogglesOn;
+    this.strapMesh.visible = style.gogglesOn;
+    this.helmetMesh.visible = style.helmetOn || style.hatOn;
+    // Bonnet : calotte plus basse et plus ronde que le casque.
+    if (style.hatOn && !style.helmetOn) this.helmetMesh.scale.set(1.04, 0.92, 1.04);
+    else this.helmetMesh.scale.set(1, 1, 1);
+    for (const s of this.scarf) s.visible = style.scarfOn;
+    const pat = style.pattern;
+    this.joints.chest.visible = pat !== 'uni';
+    this.joints.chest.scale.set(pat === 'blocs' ? 0.55 : 0.85, pat === 'blocs' ? 1.7 : 0.8, 1);
   }
 
   private scaleBall(name: string, r: number): void {
@@ -301,16 +328,19 @@ export class Body {
 export function makeMats(slots: Slots): ConstructorParameters<typeof Body>[0] {
   // Les materiaux de l'equipement sont partages avec `slots` pour suivre les
   // changements de palette (objet equipe) sans reconstruire le personnage.
-  const pants = slots.secondary;
-  const glove = new THREE.MeshStandardMaterial({ color: 0x1c2331, roughness: 0.6, metalness: 0.08 });
+  const look = slots.look;
+  const pants = look?.pants ?? slots.secondary;
+  const glove = look?.gloves ?? new THREE.MeshStandardMaterial({ color: 0x1c2331, roughness: 0.6, metalness: 0.08 });
   const skin = new THREE.MeshStandardMaterial({ color: 0xe9bb98, roughness: 0.78 });
-  const helmet = slots.gear;
-  const lens = new THREE.MeshStandardMaterial({ color: 0xff9418, roughness: 0.08, metalness: 0.9, emissive: 0x572a00, emissiveIntensity: 0.8 });
+  const helmet = look?.helmet ?? slots.gear;
+  const lens = look?.lens ?? new THREE.MeshStandardMaterial({ color: 0xff9418, roughness: 0.08, metalness: 0.9, emissive: 0x572a00, emissiveIntensity: 0.8 });
   const boot = slots.gear;
   const pole = new THREE.MeshStandardMaterial({ color: 0x2b3444, roughness: 0.35, metalness: 0.7 });
-  const scarf = slots.accent;
-  const jacket = slots.primary;
-  return { jacket, pants, accent: slots.accent, gloves: glove, skin, helmet, lens, boot, pole, scarf };
+  const scarf = look?.scarf ?? slots.accent;
+  const jacket = look?.jacket ?? slots.primary;
+  const accent = look?.stripe ?? slots.accent;
+  const pack = look?.pack;
+  return { jacket, pants, accent, gloves: glove, skin, helmet, lens, boot, pole, scarf, pack };
 }
 
 // ---------------------------------------------------------------- SKIS
@@ -649,6 +679,7 @@ export function buildSkierRig(slots: Slots, terrain: TerrainLike): AnimatedModel
     body.joints.torso.scale.set(1, Math.max(0.5, 0.78 - tuck * 0.12), 1);
     body.joints.chest.position.copy(pelvis).lerp(shoulderC, 0.62).add(tmpC.set(0, 0, -0.17));
     body.joints.chest.quaternion.copy(body.joints.torso.quaternion);
+    if (slots.look?.style.pattern === 'diagonale') body.joints.chest.rotateZ(0.55);
     body.joints.pack.position.copy(pelvis).lerp(shoulderC, 0.6).add(tmpC.set(0, 0, -0.21));
     body.joints.pack.quaternion.copy(body.joints.torso.quaternion);
     body.joints.pack.rotateX(tuck * 0.5);
@@ -739,6 +770,10 @@ export function buildSkierRig(slots: Slots, terrain: TerrainLike): AnimatedModel
     void fz;
   }
 
+  const refreshLook = (): void => {
+    if (slots.look) body.applyLook(slots.look.style);
+  };
+  refreshLook();
   return {
     group,
     slots,
@@ -749,6 +784,7 @@ export function buildSkierRig(slots: Slots, terrain: TerrainLike): AnimatedModel
     pose(): PoseDebug {
       return { ...dbg };
     },
+    refreshLook,
     update(v: RigState, dt: number) {
       pose(v, dt);
       rig.updateMatrixWorld(true);
