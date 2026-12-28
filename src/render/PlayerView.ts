@@ -14,6 +14,7 @@ import {
   buildWingsuitModel,
   type Model,
 } from './models';
+import { buildSkierRig, buildSnowboardRig, NEUTRAL_ANIM, type AnimInput, type AnimatedModel, type PoseDebug } from './SkierRig';
 import { clamp } from '../world/Random';
 
 /** Palettes par defaut (avant application de l'equipement). */
@@ -30,6 +31,7 @@ interface Entry {
   model: Model;
   group: THREE.Group;
   hideInFP: THREE.Object3D[];
+  animated: AnimatedModel | null;
 }
 
 interface Transition {
@@ -43,13 +45,18 @@ interface Transition {
  * l'equipement, animation de transition (l'ancien s'efface, le nouveau monte en
  * echelle autour du joueur), masquage du corps en 1re personne.
  *
- * Ordre conseille par image : setTransition(...) puis update(active, view, dt).
+ * Ski et snowboard utilisent des personnages articules animes (SkierRig) :
+ * la pose depend de l'etat physique et des entrees (virage, prise de care,
+ * position groupee, chasse-neige, saut, chute, releve).
+ *
+ * Ordre conseille par image : setTransition(...) puis update(active, view, dt, anim).
  */
 export class PlayerView {
   private readonly entries = {} as Record<DisciplineId, Entry>;
   private readonly pivot = new THREE.Vector3();
   private transition: Transition | null = null;
   private firstPerson = false;
+  private anim: AnimInput = NEUTRAL_ANIM;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -69,11 +76,20 @@ export class PlayerView {
       group.visible = false;
       // Chaque modele possede ses propres materiaux (palette par discipline).
       const slots = makeSlots(DEFAULT_PALETTES[id]);
-      const model = builders[id](slots, this.terrain);
-      // Le modele construit son propre groupe racine ; on utilise ce groupe comme groupe de pivot.
+      let model: Model;
+      let animated: AnimatedModel | null = null;
+      if (id === 'ski') {
+        animated = buildSkierRig(slots, this.terrain);
+        model = animated;
+      } else if (id === 'snowboard') {
+        animated = buildSnowboardRig(slots, this.terrain);
+        model = animated;
+      } else {
+        model = builders[id](slots, this.terrain);
+      }
       group.add(model.group);
       this.scene.add(group);
-      this.entries[id] = { model, group, hideInFP: model.hideInFP };
+      this.entries[id] = { model, group, hideInFP: model.hideInFP, animated };
     }
   }
 
@@ -86,6 +102,18 @@ export class PlayerView {
   setFirstPerson(fp: boolean): void {
     this.firstPerson = fp;
   }
+
+  /** Entrees d'animation (virage, position groupee, frein, saut) pour la pose du personnage. */
+  setAnimInput(anim: AnimInput): void {
+    this.anim = anim;
+  }
+
+  /** Etat de pose du personnage articule (diagnostic / tests). */
+  pose(): PoseDebug | null {
+    return this.entries[this.activeId]?.animated?.pose() ?? null;
+  }
+
+  private activeId: DisciplineId = 'ski';
 
   /**
    * Transition entre deux disciplines. t dans [0, 1] : l'ancien modele s'efface
@@ -102,11 +130,13 @@ export class PlayerView {
 
   /** Affiche et met a jour le modele de la discipline active. */
   update(active: DisciplineId, view: RigState, dt: number): void {
+    this.activeId = active;
     this.pivot.set(view.pos.x, view.pos.y, view.pos.z);
     const tr = this.transition;
 
     // Etat du modele actif.
     const act = this.entries[active];
+    act.animated?.setInput(this.anim);
     act.model.update(view, dt);
     // Pendant la transition, l'ancien modele continue de suivre le joueur.
     let fromEntry: Entry | null = null;

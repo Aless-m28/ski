@@ -78,6 +78,8 @@ export class SnowSpray {
       if (slip > 1.2) rate += slip * 10;
       if (brake && s.speed > 3) rate += 26;
       if (s.edge > 0.6 && s.speed > 12) rate += 6;
+      // Poudreuse : gerbes declenchees par les skis en virage (carres qui poussent la neige).
+      if (s.snow === 'powder' && s.carve > 0.25 && s.speed > 4) rate += 10 + s.carve * 22;
       this.carry += rate * dt;
       const fx = Math.sin(s.yaw);
       const fz = Math.cos(s.yaw);
@@ -87,7 +89,7 @@ export class SnowSpray {
         this.carry -= 1;
         const side = Math.random() > 0.5 ? 1 : -1;
         const lateral = s.slip >= 0 ? 1 : -1;
-        const back = 0.35 + Math.random() * 0.55;
+        const back = 0.35 + Math.random() * 0.5;
         const px = s.pos.x - fx * 0.4 + rx * side * 0.16;
         const pz = s.pos.z - fz * 0.4 + rz * side * 0.16;
         const py = terrain.heightAt(px, pz) + 0.08;
