@@ -248,17 +248,21 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
     { id: 'freeride-couloir', kind: 'freeride', name: 'Freeride — Couloir du Valmont', x: spawn.x + fwdX * 380 + rightX * 130, z: spawn.z + fwdZ * 380 + rightZ * 130, r: 110 },
   );
 
-  // ------------------------------------------------------------ decollage parapente (depart du spawn)
-  launchSites.push({
-    id: 'pg-valmont',
-    discipline: 'paraglider',
-    name: 'Décollage du Valmont',
-    x: spawn.x,
-    y: spawn.y,
-    z: spawn.z,
-    yaw: spawn.yaw,
-    r: 18,
-  });
+  // ------------------------------------------------------------ decollage parapente (decale a 26 m du spawn)
+  {
+    const lx = spawn.x + rightX * 26;
+    const lz = spawn.z + rightZ * 26;
+    launchSites.push({
+      id: 'pg-valmont',
+      discipline: 'paraglider',
+      name: 'Décollage du Valmont',
+      x: lx,
+      y: hf.heightAt(lx, lz),
+      z: lz,
+      yaw: spawn.yaw,
+      r: 18,
+    });
+  }
 
   // ------------------------------------------------------------ falaise wingsuit (Dent de Valmont)
   {
