@@ -21,6 +21,15 @@ export class CameraRig {
   sensitivity = 1;
   /** Decalage lateral (m) de la camera en vues 3e personne (ex. pendant une remontee). */
   lateral = 0;
+  /**
+   * Test d'obstacle (batiments, pylones, arbres, rochers) : vrai si le point
+   * (x, y, z) est occupe. La camera se rapproche du joueur avant de le percuter.
+   */
+  blocker: ((x: number, y: number, z: number) => boolean) | null = null;
+  /** Plancher (m) : la camera ne colle jamais au dos du joueur. */
+  minDist = 1.5;
+  /** Fraction libre courante de la distance visee (1 = degage, plus petit = rapproche). */
+  private free = 1;
 
   private yawOffset = 0;
   private pitchOffset = 0.24;
@@ -83,6 +92,36 @@ export class CameraRig {
   /** Vrai pendant les premieres fractions de seconde apres un changement de vue. */
   get switching(): boolean {
     return this.sinceSwitch < 0.6;
+  }
+
+  /** Pourcentage de la distance de camera degagee (diagnostic / tests). */
+  get clearance(): number {
+    return this.free;
+  }
+
+  /**
+   * Fraction libre entre le point vise et la position desiree : balaye le
+   * segment sur plusieurs points et renvoie la fraction avant le premier
+   * obstacle (marge de 0,35 m), sans descendre sous le plancher.
+   */
+  private freeFraction(origin: THREE.Vector3, to: THREE.Vector3): number {
+    const blocker = this.blocker;
+    if (!blocker) return 1;
+    const dx = to.x - origin.x;
+    const dy = to.y - origin.y;
+    const dz = to.z - origin.z;
+    const full = Math.hypot(dx, dy, dz);
+    if (full < 0.01) return 1;
+    const n = 24;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const d = full * t;
+      if (blocker(origin.x + dx * t, origin.y + dy * t, origin.z + dz * t)) {
+        const safe = Math.max(this.minDist, d - full / n - 0.35);
+        return Math.min(1, safe / full);
+      }
+    }
+    return 1;
   }
 
   update(s: RigState, dt: number, time: number): void {
@@ -186,6 +225,29 @@ export class CameraRig {
 
     tmpPos.copy(this.smoothPos);
     look.copy(this.smoothTarget);
+    if (this.mode !== 'fp' && this.blocker) {
+      // Collision camera : rapprochement progressif le long du segment vise -> camera.
+      const target = this.freeFraction(look, tmpPos);
+      // Rapprochement rapide (pas de penetration), eloignement progressif (retour lisse).
+      this.free = target < this.free ? damp(this.free, target, 30, dt) : damp(this.free, target, 3.2, dt);
+      if (this.free > 0.999) this.free = 1;
+      if (this.free < 0.02) this.free = 0;
+      tmpPos.lerpVectors(look, tmpPos, this.free);
+      // Plancher mesure depuis le joueur : la camera ne colle jamais a son dos.
+      const hx = s.pos.x;
+      const hy = s.pos.y + 1.35;
+      const hz = s.pos.z;
+      const ddx = tmpPos.x - hx;
+      const ddy = tmpPos.y - hy;
+      const ddz = tmpPos.z - hz;
+      const dist = Math.hypot(ddx, ddy, ddz);
+      if (dist > 0.001 && dist < this.minDist) {
+        const k = this.minDist / dist;
+        tmpPos.set(hx + ddx * k, hy + ddy * k, hz + ddz * k);
+      }
+    } else {
+      this.free = 1;
+    }
     if (this.shake > 0) tmpPos.y += Math.sin(time * 70) * this.shake * 0.1;
     cam.position.copy(tmpPos);
     const gy = this.terrain.heightAt(cam.position.x, cam.position.z) + (this.mode === 'fp' ? 0.35 : 0.4);
