@@ -1,216 +1,258 @@
+import type { ActionId } from '../core/Actions';
 import type { Settings } from '../core/Settings';
-import { GamepadInput } from './Gamepad';
-import type { PadBinding } from './Gamepad';
-
-/** Actions continues lues par la physique. */
-export interface Controls {
-  forward: number;
-  steer: number;
-  brake: number;
-  jump: boolean;
-  aero: boolean;
-  lean: boolean;
-}
+import { GamepadReader, type PadLike } from './Gamepad';
 
 /**
- * Entrees clavier + souris (+ manette via GamepadInput).
- * Toutes les actions passent par des codes physiques (KeyboardEvent.code) : la
- * disposition AZERTY/QWERTY ne change que l'affichage. Le remappage passe par
- * Settings.keys() / keyCodes() ; les lectures de la physique utilisent
- * actionDown(), qui interroge toutes les touches affectees a l'action.
+ * Entrées : clavier (codes physiques, touches remappables via Settings),
+ * souris (regard, molette) et manette (Gamepad API).
+ * Les actions du jeu sont lues par `actionDown(id)` / `actionPressed(id)` :
+ * elles combinent la ou les touches liees a l'action et les boutons de manette.
  */
 export class Input {
-  readonly controls: Controls = { forward: 0, steer: 0, brake: 0, jump: false, aero: false, lean: false };
-  /** Vraies sur la frame courante (consommees par Game.onKeyDown). */
-  readonly pressed = new Set<string>();
-  /** Boutons souris : 0 = gauche, 2 = droit. */
-  mouseLeft = false;
-  mouseRight = false;
-  /** Dernier mouvement souris (dx, dy) de la frame, pour la camera. */
-  mouseDX = 0;
-  mouseDY = 0;
-  /** Vraie si la souris a ete deplacee recemment (la camera « glisse »). */
-  mouseActive = 0;
-  /** Etat brut par code de touche (pour les HUD / tests). */
-  readonly raw = new Set<string>();
-  readonly pad = new GamepadInput();
-  private readonly codes: string[];
-  private readonly onAction: (action: string) => void;
+  private readonly down = new Set<string>();
+  private readonly pressed = new Set<string>();
+  private mouseDX = 0;
+  private mouseDY = 0;
+  private wheelDelta = 0;
+  private dragging = false;
+  private readonly disposers: Array<() => void> = [];
+
+  /** Vrai quand le pointeur est capture sur le canvas. */
+  locked = false;
+  /** Autorise la capture de la souris (desactive quand un menu est ouvert). */
+  mouseActive = true;
+
+  readonly pad = new GamepadReader();
+  /** Appele quand une manette est branchee / debranchee (message discret). */
+  onGamepadChange: ((kind: 'connected' | 'disconnected', name: string) => void) | null = null;
+  private padCount = 0;
+  private padFrameSteer = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly settings: Settings,
-    onAction: (action: string) => void,
   ) {
-    this.onAction = onAction;
-    this.codes = [...settings.keyCodes()];
-    window.addEventListener('keydown', (e) => {
-      if (this.isTyping(e)) return;
-      this.raw.add(e.code);
-      this.pressed.add(e.code);
-      const act = this.actionFor(e.code);
-      if (act) this.onAction(act);
-    });
-    window.addEventListener('keyup', (e) => {
-      this.raw.delete(e.code);
-    });
-    window.addEventListener('blur', () => this.clear());
-    canvas.addEventListener('mousedown', (e) => {
-      if (e.button === 0) this.mouseLeft = true;
-      if (e.button === 2) this.mouseRight = true;
-    });
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) this.mouseLeft = false;
-      if (e.button === 2) this.mouseRight = false;
-    });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    window.addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement === canvas) {
-        this.mouseDX += e.movementX;
-        this.mouseDY += e.movementY;
-        this.mouseActive = 0.25;
-      }
-    });
-    window.addEventListener('keydown', (e) => {
-      if (this.isTyping(e)) return;
-      const act = this.actionFor(e.code);
-      if (!act) return;
-      if (act === 'camera' || act === 'map' || act === 'menu') return;
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Tab') e.preventDefault();
-    });
-    this.pad.onChange = (text) => this.onGamepadChange?.(text);
-  }
-
-  /** Message discret a la connexion / deconnexion d'une manette (defini par Game). */
-  onGamepadChange: ((text: string) => void) | null = null;
-
-  private isTyping(e: KeyboardEvent): boolean {
-    const t = e.target as HTMLElement | null;
-    if (!t) return false;
-    const tag = t.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable;
-  }
-
-  /** Vrai si l'action est sollicitee (touches affectees, ou manette). */
-  actionDown(action: string): boolean {
-    for (const code of this.settings.keyCodes(action)) {
-      if (this.raw.has(code)) return true;
-    }
-    return this.padFor(action);
-  }
-
-  /** Code physique -> action (premiere action qui contient ce code). */
-  actionFor(code: string): string | null {
-    for (const action of this.settings.actionIds()) {
-      if (this.settings.keyCodes(action).includes(code)) return action;
-    }
-    return null;
-  }
-
-  /** Etat manette d'une action (bouton remappe ou stick / gachette fixe). */
-  private padFor(action: string): boolean {
-    if (!this.settings.data.pad.enabled) return false;
-    const p = this.pad;
-    switch (action) {
-      case 'forward':
-        return p.triggerValue('right') > 0.35 || p.triggerValue('left') > 0.35;
-      case 'back':
-        return p.triggerValue('left') > 0.35 || p.triggerValue('right') > 0.35;
-      case 'brake':
-        return p.triggerValue('left') > 0.35 || p.triggerValue('right') > 0.35;
-      default: {
-        const btn = this.settings.data.pad.buttons[action];
-        if (btn !== undefined) return p.buttonDown(btn);
-        return false;
+      // Ctrl est utilise pour freiner : on empeche les raccourcis navigateur Genants
+      // (Ctrl+S, Ctrl+D, Ctrl+A...) sur les touches de jeu.
+      if ((e.ctrlKey || e.metaKey) && this.isBoundCode(e.code)) e.preventDefault();
+      if (!e.repeat) this.pressed.add(e.code);
+      this.down.add(e.code);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      this.down.delete(e.code);
+    };
+    const onBlur = () => {
+      this.down.clear();
+      this.dragging = false;
+      this.pad.flush();
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      if (!this.mouseActive) return;
+      if (this.locked || this.dragging) {
+        this.mouseDX += e.movementX;
+        // Inversion de l'axe Y : le regard monte quand la souris descend (ou l'inverse).
+        this.mouseDY += this.settings.data.invertY ? -e.movementY : e.movementY;
       }
-    }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 0 && !this.locked) this.dragging = true;
+    };
+    const onMouseUp = () => {
+      this.dragging = false;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (this.mouseActive) this.wheelDelta += Math.sign(e.deltaY);
+    };
+    const onLockChange = () => {
+      this.locked = document.pointerLockElement === this.canvas;
+    };
+    const onLockError = () => {
+      this.locked = false;
+    };
+    const onContext = (e: Event) => e.preventDefault();
+    const onPadConnected = (e: Event) => {
+      const gp = (e as Event & { gamepad?: PadLike }).gamepad;
+      const name = gp?.id ?? 'Manette';
+      this.padCount = GamepadReader.count();
+      this.onGamepadChange?.('connected', name);
+    };
+    const onPadDisconnected = () => {
+      this.padCount = GamepadReader.count();
+      this.onGamepadChange?.('disconnected', 'Manette');
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('wheel', onWheel, { passive: true });
+    document.addEventListener('pointerlockchange', onLockChange);
+    document.addEventListener('pointerlockerror', onLockError);
+    window.addEventListener('gamepadconnected', onPadConnected);
+    window.addEventListener('gamepaddisconnected', onPadDisconnected);
+    this.canvas.addEventListener('contextmenu', onContext);
+
+    this.padCount = GamepadReader.count();
+
+    this.disposers.push(
+      () => window.removeEventListener('keydown', onKeyDown),
+      () => window.removeEventListener('keyup', onKeyUp),
+      () => window.removeEventListener('blur', onBlur),
+      () => window.removeEventListener('mousemove', onMouseMove),
+      () => window.removeEventListener('mousedown', onMouseDown),
+      () => window.removeEventListener('mouseup', onMouseUp),
+      () => window.removeEventListener('wheel', onWheel),
+      () => document.removeEventListener('pointerlockchange', onLockChange),
+      () => document.removeEventListener('pointerlockerror', onLockError),
+      () => window.removeEventListener('gamepadconnected', onPadConnected),
+      () => window.removeEventListener('gamepaddisconnected', onPadDisconnected),
+      () => this.canvas.removeEventListener('contextmenu', onContext),
+    );
   }
 
-  /** Applique les reglages manette / souris (apres modification dans le menu). */
-  refreshSettings(): void {
-    this.pad.configure(this.settings.data.pad, this.settings.data.invertY, this.settings.data.sensitivity);
+  private isBoundCode(code: string): boolean {
+    return code !== 'Escape' && (this.settings.actionForCode(code) !== null || code === 'KeyR' || code === 'KeyW' || code === 'KeyX');
   }
 
-  /** Calcule les controles de la frame (clavier + manette, vague analogique). */
+  /** Appele a chaque image : lit les manettes et detecte branchement / debranchement. */
   update(dt: number): void {
-    const c = this.controls;
-    const kbF = this.actionDown('forward') ? 1 : 0;
-    const kbB = this.actionDown('back') ? 1 : 0;
-    const kbL = this.actionDown('left') ? 1 : 0;
-    const kbR = this.actionDown('right') ? 1 : 0;
-    const kbBrake = this.actionDown('brake') ? 1 : 0;
-    let padF = 0;
-    let padSteer = 0;
-    let padBrake = 0;
-    const pad = this.pad;
-    if (this.settings.data.pad.enabled && pad.connected) {
-      // Stick gauche : pousser vers le haut = avancer ; gâchettes : avancer / freiner.
-      const lx = pad.axisValue('leftX');
-      const ly = pad.axisValue('leftY');
-      padSteer = lx;
-      padF = Math.max(0, -ly);
-      padBrake = Math.max(pad.triggerValue('left'), pad.triggerValue('right'), ly > 0.4 ? ly : 0);
+    const pads = GamepadReader.list();
+    let count = 0;
+    for (const p of pads) if (p) count++;
+    if (count !== this.padCount && count > 0 && !this.pad.activeId) {
+      // Branchement detecte par sondage (certains navigateurs n'emettent l'evenement qu'a la premiere pression).
+      this.padCount = count;
+    } else if (count < this.padCount) {
+      this.padCount = count;
     }
-    c.forward = Math.max(kbF, padF);
-    c.steer = Math.max(-1, Math.min(1, kbR - kbL + padSteer));
-    c.brake = Math.max(kbBrake, padBrake);
-    c.jump = this.actionDown('jump');
-    c.aero = this.actionDown('aero');
-    c.lean = this.actionDown('lean');
-    if (this.mouseActive > 0) this.mouseActive = Math.max(0, this.mouseActive - dt);
-    // Secousse manette au relevé / chute si le navigateur la propose.
+    const pad = this.settings.data.gamepad.enabled ? this.pad.pick(pads) : null;
+    if (pad) {
+      this.pad.activeIndex = pad.index;
+      this.pad.activeId = pad.id;
+    } else {
+      this.pad.activeIndex = null;
+      this.pad.activeId = null;
+    }
+    const frame = this.pad.poll(pad, this.settings.data.gamepad, dt);
+    this.padFrameSteer = frame.steer;
+    if (this.mouseActive) {
+      this.mouseDX += frame.lookDX;
+      this.mouseDY += frame.lookDY;
+    }
   }
 
-  /** Consomme les appuis de la frame (touches + boutons manette remappes). */
-  consumePressed(): string[] {
-    const out: string[] = [];
-    for (const code of this.pressed) {
-      const a = this.actionFor(code);
-      if (a) out.push(a);
-    }
-    if (this.settings.data.pad.enabled && this.pad.connected) {
-      for (const action of ['jump', 'aero', 'interact', 'camera', 'cameraReset', 'map', 'menu', 'minimap', 'disc:ski', 'disc:snowboard', 'disc:luge', 'disc:snowmobile', 'disc:wingsuit', 'disc:paraglider']) {
-        const btn = this.settings.data.pad.buttons[action];
-        if (btn !== undefined && this.pad.buttonPressed(btn)) out.push(action);
+  /** Inclinaison laterale du stick gauche (-1 a 1), 0 si aucune manette. */
+  get padSteer(): number {
+    return this.padFrameSteer;
+  }
+
+  /** Vrai si une manette est connectee et active. */
+  get padConnected(): boolean {
+    return this.pad.activeIndex !== null;
+  }
+
+  /** Déclenche une vibration de manette si le reglage et le materiel le permettent. */
+  rumble(strong = 0.5, weak = 0.25, ms = 180): void {
+    if (!this.settings.data.gamepad.enabled || !this.settings.data.gamepad.vibrate) return;
+    const pads = GamepadReader.list();
+    for (const p of pads) {
+      const va = p?.vibrationActuator as { playEffect?: (type: string, opts: Record<string, unknown>) => Promise<unknown> } | null | undefined;
+      if (va && typeof va.playEffect === 'function') {
+        try {
+          const res = va.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak });
+          if (res && typeof (res as Promise<unknown>).catch === 'function') (res as Promise<unknown>).catch(() => undefined);
+        } catch {
+          // vibration non prise en charge : ignore
+        }
+        return;
       }
     }
-    this.pressed.clear();
-    return out;
   }
 
-  /** Tire la souris (dx, dy) et la remet a zero. */
-  takeMouseDelta(): { dx: number; dy: number } {
-    const d = { dx: this.mouseDX, dy: this.mouseDY };
+  // ------------------------------------------------------------ touches brutes
+
+  isDown(code: string): boolean {
+    return this.down.has(code);
+  }
+
+  /** Vrai une seule fois par pression (touche consommee). */
+  consumePressed(code: string): boolean {
+    if (this.pressed.has(code)) {
+      this.pressed.delete(code);
+      return true;
+    }
+    return false;
+  }
+
+  // ----------------------------------------------------------------- actions
+
+  /** Action active (touche liee ou bouton de manette). */
+  actionDown(id: ActionId): boolean {
+    if (this.pad.isDown(id)) return true;
+    for (const code of this.settings.actionCodes(id)) if (this.down.has(code)) return true;
+    return false;
+  }
+
+  /** Action pressee une seule fois (touche ou bouton de manette, consomme). */
+  actionPressed(id: ActionId): boolean {
+    let hit = this.pad.consumePressed(id);
+    for (const code of this.settings.actionCodes(id)) {
+      if (this.pressed.has(code)) {
+        this.pressed.delete(code);
+        hit = true;
+      }
+    }
+    return hit;
+  }
+
+  /** Vrai si une touche de l'action vient d'etre pressee (sans consommer), pour l'affichage. */
+  actionJustPressed(id: ActionId): boolean {
+    for (const code of this.settings.actionCodes(id)) if (this.pressed.has(code)) return true;
+    return false;
+  }
+
+  consumeMouse(): { dx: number; dy: number } {
+    const r = { dx: this.mouseDX, dy: this.mouseDY };
     this.mouseDX = 0;
     this.mouseDY = 0;
-    return d;
+    return r;
   }
 
-  /** Declenche une vibration manette si disponible. */
-  rumble(strong: number, weak: number, ms: number): void {
-    if (this.settings.data.pad.enabled) this.pad.rumble(strong, weak, ms);
+  consumeWheel(): number {
+    const w = this.wheelDelta;
+    this.wheelDelta = 0;
+    return w;
   }
 
-  private clear(): void {
-    this.raw.clear();
+  /** Vide les entrees en attente (changement de mode, ouverture d'un menu). */
+  flush(): void {
     this.pressed.clear();
-    this.mouseLeft = false;
-    this.mouseRight = false;
+    this.pad.flush();
+    this.mouseDX = 0;
+    this.mouseDY = 0;
+    this.wheelDelta = 0;
   }
 
-  /** Touches actuellement affectees a une action (pour l'aide a l'ecran). */
-  keysFor(action: string): string[] {
-    return this.settings.keyCodes(action);
+  requestPointerLock(): void {
+    try {
+      const res = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (res && typeof res.catch === 'function') res.catch(() => undefined);
+    } catch {
+      this.locked = false;
+    }
   }
 
-  /** Compatibilite : codes suivis (toutes les touches affectees). */
-  get trackedCodes(): readonly string[] {
-    return this.codes;
+  exitPointerLock(): void {
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.locked = false;
   }
-}
 
-/** Libelle lisible d'un code physique de touche (utilise par les tests). */
-export function padBindingLabel(b: PadBinding | null | undefined): string {
-  if (b === null || b === undefined) return '—';
-  return b.kind === 'button' ? `Bouton ${b.index}` : b.kind === 'axis-button' ? `Bouton ${b.index} (${b.dir > 0 ? '+' : '−'})` : `Axe ${b.index}`;
+  dispose(): void {
+    for (const d of this.disposers) d();
+    this.disposers.length = 0;
+  }
 }
