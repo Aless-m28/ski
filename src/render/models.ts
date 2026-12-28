@@ -654,3 +654,263 @@ export function buildSnowmobileModel(slots: Slots, terrain: TerrainLike): Model 
     },
   };
 }
+
+// ------------------------------------------------------- LOT 8 : VTT
+
+export function buildVttModel(slots: Slots, terrain: TerrainLike): Model {
+  const group = new THREE.Group();
+  const rig = new THREE.Group();
+  const lean = new THREE.Group();
+  rig.add(lean);
+  group.add(rig);
+
+  // Roues (rayon 0.34), pneus crantés et jantes.
+  const wheel = (z: number): THREE.Group => {
+    const w = new THREE.Group();
+    const tire = mesh(new THREE.TorusGeometry(0.33, 0.06, 8, 18), slots.gear);
+    tire.rotation.y = Math.PI / 2;
+    w.add(tire);
+    const rim = mesh(new THREE.TorusGeometry(0.26, 0.018, 6, 16), slots.accent, false);
+    rim.rotation.y = Math.PI / 2;
+    w.add(rim);
+    for (let i = 0; i < 4; i++) {
+      const sp = box(0.02, 0.52, 0.02, slots.secondary, 0, 0, 0);
+      sp.rotation.x = (i / 4) * Math.PI;
+      w.add(sp);
+    }
+    w.position.set(0, 0.36, z);
+    return w;
+  };
+  const wRear = wheel(-0.6);
+  const wFront = wheel(0.62);
+  lean.add(wRear, wFront);
+
+  // Cadre, fourche, suspension arriere, guidon, selle.
+  lean.add(limb(new THREE.Vector3(0, 0.36, -0.6), new THREE.Vector3(0, 0.86, -0.2), 0.035, slots.primary, 6));
+  lean.add(limb(new THREE.Vector3(0, 0.36, -0.6), new THREE.Vector3(0, 0.42, 0.02), 0.03, slots.primary, 6));
+  lean.add(limb(new THREE.Vector3(0, 0.42, 0.02), new THREE.Vector3(0, 0.9, -0.18), 0.04, slots.primary, 6));
+  lean.add(limb(new THREE.Vector3(0, 0.86, -0.2), new THREE.Vector3(0, 0.9, 0.42), 0.035, slots.primary, 6));
+  lean.add(limb(new THREE.Vector3(0, 0.42, 0.02), new THREE.Vector3(0, 0.92, 0.42), 0.038, slots.secondary, 6));
+  // Fourche a ressort.
+  for (const side of [1, -1]) {
+    lean.add(limb(new THREE.Vector3(side * 0.07, 0.9, 0.42), new THREE.Vector3(side * 0.07, 0.36, 0.62), 0.028, slots.accent, 6));
+  }
+  lean.add(limb(new THREE.Vector3(-0.3, 1.02, 0.4), new THREE.Vector3(0.3, 1.02, 0.4), 0.022, slots.gear, 6));
+  lean.add(box(0.16, 0.05, 0.28, slots.secondary, 0, 0.95, -0.26));
+
+  // Pilote.
+  const seat = new THREE.Group();
+  const rider = buildRider(slots, { pose: 'sit' });
+  rider.armL.rotation.x = -1.15;
+  rider.armR.rotation.x = -1.15;
+  rider.armL.rotation.z = 0.28;
+  rider.armR.rotation.z = -0.28;
+  rider.group.rotation.x = 0.32;
+  seat.add(rider.group);
+  seat.position.set(0, 0.94, -0.22);
+  lean.add(seat);
+
+  return {
+    group,
+    slots,
+    hideInFP: [seat],
+    update(v, dt) {
+      void dt;
+      const sx = Math.sin(v.yaw);
+      const sz = Math.cos(v.yaw);
+      const hC = terrain.heightAt(v.pos.x, v.pos.z);
+      const hF = terrain.heightAt(v.pos.x + sx * 0.65, v.pos.z + sz * 0.65);
+      const hB = terrain.heightAt(v.pos.x - sx * 0.65, v.pos.z - sz * 0.65);
+      const airLift = v.mode === 'air' ? Math.max(0, v.pos.y - hC) : 0;
+      rig.position.set(v.pos.x, Math.max(hC, (hF + hB) / 2) + airLift, v.pos.z);
+      rig.rotation.set(0, v.yaw, 0);
+      lean.rotation.set(-Math.atan2(hF - hB, 1.3), 0, v.mode === 'crashed' ? 1.25 : -v.lean);
+      const spin = v.distance / 0.33;
+      wRear.rotation.x = spin;
+      wFront.rotation.x = spin;
+    },
+  };
+}
+
+// --------------------------------------------- LOT 8 : speed riding
+
+export function buildSpeedRidingModel(slots: Slots, terrain: TerrainLike): Model {
+  const group = new THREE.Group();
+  const skis = makeSkiPair(slots);
+  group.add(skis.skiL, skis.skiR);
+
+  const body = new THREE.Group();
+  const rider = buildRider(slots, {});
+  // Bras leves tenant les suspentes de la petite voile.
+  rider.armL.rotation.z = 2.35;
+  rider.armR.rotation.z = -2.35;
+  rider.armL.rotation.x = -0.25;
+  rider.armR.rotation.x = -0.25;
+  body.add(rider.group);
+  group.add(body);
+
+  // Petite voile (5 caissons) au-dessus du pilote.
+  const canopy = new THREE.Group();
+  const CELLS = 5;
+  for (let i = 0; i < CELLS; i++) {
+    const k = i - (CELLS - 1) / 2;
+    const mat = i % 2 === 0 ? slots.primary : slots.secondary;
+    const cell = box(0.8, 0.2, 1.5, mat, k * 0.82, -0.07 * k * k, 0);
+    cell.rotation.z = -k * 0.12;
+    canopy.add(cell);
+  }
+  body.add(canopy);
+
+  return {
+    group,
+    slots,
+    hideInFP: [body],
+    update(v, dt) {
+      void dt;
+      const n = terrain.normalAt(v.pos.x, v.pos.z, tmpA);
+      let rx = Math.cos(v.yaw);
+      let rz = -Math.sin(v.yaw);
+      const l = Math.hypot(n.x, n.z);
+      if (l > 1e-3) {
+        // laterale horizontale perpendiculaire a la pente : on garde le cap du joueur.
+        rx = Math.cos(v.yaw);
+        rz = -Math.sin(v.yaw);
+      }
+      placeSki(skis.skiL, v, terrain, 1, v.yaw, rx, rz);
+      placeSki(skis.skiR, v, terrain, -1, v.yaw, rx, rz);
+      const sx = Math.sin(v.yaw);
+      const sz = Math.cos(v.yaw);
+      const hC = terrain.heightAt(v.pos.x, v.pos.z);
+      const hF = terrain.heightAt(v.pos.x + sx * 0.7, v.pos.z + sz * 0.7);
+      const hB = terrain.heightAt(v.pos.x - sx * 0.7, v.pos.z - sz * 0.7);
+      const airLift = v.mode === 'air' ? Math.max(0, v.pos.y - hC) : 0;
+      body.position.set(v.pos.x, Math.max(hC, (hF + hB) / 2) + airLift, v.pos.z);
+      body.rotation.set(v.mode === 'air' ? -v.pitch * 0.35 : 0, v.yaw, v.mode === 'crashed' ? 1.25 : -v.lean);
+      const dep = clamp(v.deploy, 0, 1);
+      canopy.visible = dep > 0.04;
+      const s = 0.3 + 0.7 * dep;
+      canopy.position.set(0, 2.55 + 0.5 * dep, -0.25);
+      canopy.scale.set(s, 0.4 + 0.6 * dep, 0.5 + 0.5 * dep);
+      canopy.rotation.x = 0.22 * (1 - dep);
+    },
+  };
+}
+
+// --------------------------------------------------- LOT 8 : patinage
+
+export function buildSkatingModel(slots: Slots, terrain: TerrainLike): Model {
+  const group = new THREE.Group();
+  const rig = new THREE.Group();
+  const lean = new THREE.Group();
+  rig.add(lean);
+  group.add(rig);
+
+  // Patins : tige, chaussure et lame.
+  for (const side of [1, -1]) {
+    lean.add(box(0.16, 0.2, 0.36, slots.gear, side * 0.13, 0.13, 0.04));
+    lean.add(box(0.15, 0.16, 0.2, slots.primary, side * 0.13, 0.28, 0.02));
+    lean.add(box(0.025, 0.07, 0.44, slots.accent, side * 0.13, 0.01, 0.04));
+  }
+  const body = new THREE.Group();
+  const rider = buildRider(slots, { footSpread: 0.13 });
+  // Bras legerement ouverts pour l'equilibre.
+  rider.armL.rotation.z = 0.55;
+  rider.armR.rotation.z = -0.55;
+  body.add(rider.group);
+  body.position.set(0, 0.36, 0);
+  lean.add(body);
+
+  return {
+    group,
+    slots,
+    hideInFP: [body],
+    update(v, dt) {
+      void dt;
+      const sx = Math.sin(v.yaw);
+      const sz = Math.cos(v.yaw);
+      const hC = terrain.heightAt(v.pos.x, v.pos.z);
+      const hF = terrain.heightAt(v.pos.x + sx * 0.45, v.pos.z + sz * 0.45);
+      const hB = terrain.heightAt(v.pos.x - sx * 0.45, v.pos.z - sz * 0.45);
+      const airLift = v.mode === 'air' ? Math.max(0, v.pos.y - hC) : 0;
+      rig.position.set(v.pos.x, Math.max(hC, (hF + hB) / 2) + airLift, v.pos.z);
+      rig.rotation.set(0, v.yaw, 0);
+      lean.rotation.set(v.mode === 'air' ? -v.pitch * 0.5 : -Math.atan2(hF - hB, 0.9) * 0.6, 0, v.mode === 'crashed' ? 1.3 : -v.lean);
+      // En pirouette, les bras s'ecartent.
+      const arms = v.mode === 'ground' && Math.abs(v.speed) < 2.5 ? 1.15 : 0.55;
+      rider.armL.rotation.z = arms;
+      rider.armR.rotation.z = -arms;
+      body.rotation.y = 0;
+    },
+  };
+}
+
+// --------------------------------------- LOT 8 : alpinisme / escalade
+
+export function buildAlpinismModel(slots: Slots, terrain: TerrainLike): Model {
+  const group = new THREE.Group();
+  const rig = new THREE.Group();
+  const body = new THREE.Group();
+  rig.add(body);
+  group.add(rig);
+
+  const rider = buildRider(slots, { footSpread: 0.17 });
+  // Piolets : tige et pointe tenues dans chaque main.
+  for (const [arm, side] of [
+    [rider.armL, 1],
+    [rider.armR, -1],
+  ] as [THREE.Group, number][]) {
+    const hand = new THREE.Vector3(side * 0.1, -0.42, 0.16);
+    const tip = new THREE.Vector3(side * 0.1, -0.78, 0.34);
+    arm.add(limb(hand, tip, 0.016, slots.accent, 5));
+    arm.add(box(0.03, 0.045, 0.2, slots.gear, side * 0.1, -0.8, 0.32));
+  }
+  body.add(rider.group);
+
+  let phase = 0;
+
+  return {
+    group,
+    slots,
+    hideInFP: [body],
+    update(v, dt) {
+      const sx = Math.sin(v.yaw);
+      const sz = Math.cos(v.yaw);
+      const hC = terrain.heightAt(v.pos.x, v.pos.z);
+      const hF = terrain.heightAt(v.pos.x + sx * 0.4, v.pos.z + sz * 0.4);
+      const hB = terrain.heightAt(v.pos.x - sx * 0.4, v.pos.z - sz * 0.4);
+      rig.position.set(v.pos.x, Math.max(hC, (hF + hB) / 2), v.pos.z);
+      rig.rotation.set(0, v.yaw, 0);
+      const climbing = v.climb > 0.01;
+      phase += dt * (climbing ? 4.5 : 3) * (v.distance > 0 ? 1 : 0);
+      if (v.mode === 'crashed') {
+        body.rotation.set(0.1, 0, 1.3);
+        body.position.set(0, 0.34, 0);
+        rider.armL.rotation.x = 0.4;
+        rider.armR.rotation.x = 0.4;
+        rider.armL.rotation.z = 0.3;
+        rider.armR.rotation.z = -0.3;
+        rider.group.rotation.x = 0;
+      } else if (climbing) {
+        // Escalade : bras qui se relaient vers le haut, corps collé à la paroi.
+        body.rotation.set(-Math.atan2(hF - hB, 0.8) * 0.5, 0, -v.lean);
+        body.position.set(0, 0, 0);
+        rider.group.rotation.x = 0.12;
+        const a = Math.sin(phase);
+        rider.armL.rotation.x = -2.15 + a * 0.55;
+        rider.armR.rotation.x = -2.15 - a * 0.55;
+        rider.armL.rotation.z = 0.22;
+        rider.armR.rotation.z = -0.22;
+      } else {
+        // Marche avec piolets : bâtons plantés, léger balancement.
+        body.rotation.set(-Math.atan2(hF - hB, 0.8) * 0.35, 0, -v.lean);
+        body.position.set(0, 0, 0);
+        rider.group.rotation.x = 0.08;
+        const a = Math.sin(phase);
+        rider.armL.rotation.x = -0.35 + a * 0.2;
+        rider.armR.rotation.x = -0.35 - a * 0.2;
+        rider.armL.rotation.z = 0.18;
+        rider.armR.rotation.z = -0.18;
+      }
+    },
+  };
+}
