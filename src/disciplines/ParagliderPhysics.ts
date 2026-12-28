@@ -76,7 +76,7 @@ export const PG = {
   airResponse: 1.8,
   turbulence: 0.32,
   maxLandingSink: 9.0,
-  crashDelay: 0.5,
+  crashDelay: 0.25,
   crashAuto: 2.5,
 } as const;
 
@@ -125,6 +125,8 @@ export class ParagliderPhysics implements Controller<ParagliderState> {
   /** [finesse, stabilite, vitesse] 0..1. */
   private stats: [number, number, number] = [0.45, 0.5, 0.4];
   public probe: CollisionProbe | null;
+  /** Court delai apres un releve pendant lequel aucune chute ne peut etre declenchee. */
+  private grace = 0;
 
   constructor(
     public terrain: TerrainLike,
@@ -187,6 +189,7 @@ export class ParagliderPhysics implements Controller<ParagliderState> {
     s.grounded = false;
     s.airTime = 0;
     s.crashTimer = 0;
+    this.grace = 0;
     s.crashReason = '';
     s.lastImpact = 0;
     s.speed = Math.hypot(s.vel.x, s.vel.y, s.vel.z);
@@ -221,6 +224,70 @@ export class ParagliderPhysics implements Controller<ParagliderState> {
     s.agl = 0;
   }
 
+  /** Ecarte le joueur de l'obstacle de la chute : point libre vers le bas de la pente (12 m max). */
+  private nudgeDownhill(s: ParagliderState, probe: CollisionProbe | null): void {
+    const T = this.terrain;
+    if (!probe) return;
+    const hitAt = (x: number, z: number): boolean => !!probe(x, z, T.heightAt(x, z) + 0.7, 0.5);
+    const n = T.normalAt(s.pos.x, s.pos.z, nrm);
+    let dx = n.x;
+    let dz = n.z;
+    let dl = Math.hypot(dx, dz);
+    if (dl < 1e-4) {
+      dx = Math.sin(s.yaw);
+      dz = Math.cos(s.yaw);
+      dl = 1;
+    }
+    dx /= dl;
+    dz /= dl;
+    // Un obstacle peut etre juste devant (le vehicule s arrete au contact) : on recule aussi
+    // quand le point courant est libre mais qu un obstacle est proche vers le bas de la pente.
+    const blocked = (x: number, z: number): boolean => hitAt(x, z) || hitAt(x + dx * 0.75, z + dz * 0.75) || hitAt(x + dx * 1.5, z + dz * 1.5);
+    if (!blocked(s.pos.x, s.pos.z)) return;
+    const x0 = s.pos.x;
+    const z0 = s.pos.z;
+    for (const a of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI]) {
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const ux = dx * ca - dz * sa;
+      const uz = dx * sa + dz * ca;
+      for (let d = 1; d <= 12; d += 0.5) {
+        const nx = clamp(x0 + ux * d, -LIMIT, LIMIT);
+        const nz = clamp(z0 + uz * d, -LIMIT, LIMIT);
+        if (!hitAt(nx, nz) && !hitAt(nx + ux * 0.7, nz + uz * 0.7)) {
+          s.pos.x = nx;
+          s.pos.z = nz;
+          s.pos.y = T.heightAt(nx, nz);
+          return;
+        }
+      }
+    }
+    s.pos.x = clamp(x0 + dx * 2, -LIMIT, LIMIT);
+    s.pos.z = clamp(z0 + dz * 2, -LIMIT, LIMIT);
+    s.pos.y = T.heightAt(s.pos.x, s.pos.z);
+  }
+
+  private recover(s: ParagliderState, probe: CollisionProbe | null = null): void {
+    s.mode = 'ground';
+    s.grounded = true;
+    s.vel.x = 0;
+    s.vel.y = 0;
+    s.vel.z = 0;
+    s.crashTimer = 0;
+    s.crashReason = '';
+    s.runSpeed = 0;
+    s.deploy = 0;
+    s.bank = 0;
+    s.speed = 0;
+    s.climb = 0;
+    s.pitch = 0;
+    s.lean = 0;
+    this.nudgeDownhill(s, probe ?? this.probe);
+    const n = this.terrain.normalAt(s.pos.x, s.pos.z, nrm);
+    if (Math.hypot(n.x, n.z) > 0.05) s.yaw = Math.atan2(n.x, n.z);
+    this.grace = 0.7;
+  }
+
   private crash(s: ParagliderState, reason: string): void {
     s.mode = 'crashed';
     s.grounded = true;
@@ -248,6 +315,7 @@ export class ParagliderPhysics implements Controller<ParagliderState> {
     const probe = this.probe ?? ctx.probe;
     s.snow = ctx.snow;
     s.t += dt;
+    if (this.grace > 0) this.grace = Math.max(0, this.grace - dt);
 
     // --------------------------------------------------------------- chute
     if (s.mode === 'crashed') {
@@ -261,14 +329,7 @@ export class ParagliderPhysics implements Controller<ParagliderState> {
       s.agl = 0;
       s.deploy = Math.max(0, s.deploy - dt * 2);
       if ((input.recover && s.crashTimer >= PG.crashDelay) || s.crashTimer >= PG.crashAuto) {
-        s.mode = 'ground';
-        s.grounded = true;
-        s.vel.x = 0;
-        s.vel.y = 0;
-        s.vel.z = 0;
-        s.crashTimer = 0;
-        s.crashReason = '';
-        s.runSpeed = 0;
+        this.recover(s, probe);
       }
       return;
     }
@@ -423,7 +484,7 @@ export class ParagliderPhysics implements Controller<ParagliderState> {
     if (vg > s.maxSpeed) s.maxSpeed = vg;
 
     // Obstacles.
-    const hit = probe ? probe(s.pos.x, s.pos.z, s.pos.y + 0.7, 0.5) : null;
+    const hit = probe && this.grace <= 0 ? probe(s.pos.x, s.pos.z, s.pos.y + 0.7, 0.5) : null;
     if (hit) {
       const label = hit.label ?? (hit.kind === 'tree' ? 'Arbre' : hit.kind === 'rock' ? 'Rocher' : 'Bâtiment');
       this.crash(s, `Collision : ${label}`);
@@ -436,7 +497,7 @@ export class ParagliderPhysics implements Controller<ParagliderState> {
     s.agl = Math.max(0, s.pos.y - gh);
     if (s.pos.y <= gh) {
       const impact = -s.vel.y;
-      if (ctx.landingRadiusAt(s.pos.x, s.pos.z) > 0 && s.vel.y > -PG.maxLandingSink) {
+      if (this.grace > 0 || (ctx.landingRadiusAt(s.pos.x, s.pos.z) > 0 && s.vel.y > -PG.maxLandingSink)) {
         this.land(s, gh, impact);
       } else if (ctx.landingRadiusAt(s.pos.x, s.pos.z) > 0) {
         this.crash(s, 'Atterrissage trop dur');
