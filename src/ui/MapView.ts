@@ -16,7 +16,15 @@ const KIND_COLOR: Record<DestKind, string> = {
   vol: '#7fb8ff',
   park: '#b48cff',
   piste: '#57d68a',
+  vtt: '#8bdc4f',
+  speedriding: '#ff6fa8',
+  skating: '#6fe3ff',
+  climbing: '#e0b26a',
+  alpinism: '#e0b26a',
 };
+
+/** Destinations du calque dedie « VTT & montagne ». */
+const MOUNTAIN_KINDS: ReadonlySet<DestKind> = new Set<DestKind>(['vtt', 'speedriding', 'skating', 'climbing', 'alpinism']);
 
 export const MAP_MIN_ZOOM = 1;
 export const MAP_MAX_ZOOM = 6;
@@ -88,7 +96,7 @@ export class MapView {
   private readonly trailByDest = new Map<string, TrailDef>();
   private readonly destById = new Map<string, MapDest>();
   /** Calques de la carte (case a cocher dans le panneau). */
-  layers = { trails: true, lifts: true, stations: true };
+  layers = { trails: true, lifts: true, stations: true, mountains: true };
   filterDiff: TrailDifficulty | 'all' = 'all';
   filterType: TrailType | 'all' = 'all';
   trailLayer: HTMLCanvasElement | null = null;
@@ -506,6 +514,7 @@ export class MapView {
       ['trails', 'Pistes', DIFFICULTY_META.red.color],
       ['lifts', 'Remontées', '#38e8ff'],
       ['stations', 'Stations', '#ffcf7a'],
+      ['mountains', 'VTT & montagne', '#8bdc4f'],
     ];
     let html = '';
     for (const [key, label, col] of defs) {
@@ -867,6 +876,7 @@ export class MapView {
     // Les pistes sont dessinees comme traces (calque Pistes), pas comme des points.
     if (this.trailByDest.has(d.id)) return;
     if (d.kind === 'station' && !this.layers.stations) return;
+    if (MOUNTAIN_KINDS.has(d.kind) && !this.layers.mountains) return;
     const p = this.destPx(d);
     if (p.x < vr.x0 - 4 || p.x > vr.x1 + 4 || p.y < vr.y0 - 4 || p.y > vr.y1 + 4) return;
     const z = this.zoom;
@@ -971,7 +981,7 @@ export class MapView {
     ctx.strokeRect(1, 1, MAP_SIZE - 2, MAP_SIZE - 2);
 
     const vr = this.viewRect();
-    // Calques : remontees, pistes (mis en cache, haute definition en zoom).
+    // Calques : remontees, pistes, stations (mis en cache, haute definition en zoom).
     this.ensureTrailLayer();
     if (this.trailLayer) {
       ctx.imageSmoothingEnabled = true;
