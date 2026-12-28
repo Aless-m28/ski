@@ -48,6 +48,89 @@ function lineGround(
   return offsets.map(([d, lat]) => groundGate(hf, x + fx * d + rx * lat, z + fz * d + rz * lat, r));
 }
 
+/**
+ * Trace un itineraire qui descend (evite les montees et les parois trop raides) et
+ * pose des portes le long du trace. Garantit des portes franchissables : les
+ * portes d'un meme parcours suivent la pente au lieu d'une ligne droite qui
+ * traverserait un creux ou remonterait une bosse.
+ */
+function descentGates(
+  hf: Heightfield,
+  sx: number,
+  sz: number,
+  yaw: number,
+  offsets: Array<[number, number]>,
+  r: number,
+  maxSlopeDeg = 34,
+): Gate[] {
+  const STEP = 5;
+  const cand = [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9];
+  let x = sx;
+  let z = sz;
+  let h = yaw;
+  let walked = 0;
+  let flatRun = 0;
+  const gates: Gate[] = [];
+  for (const [d, lat] of offsets) {
+    while (walked < d) {
+      if (flatRun >= 4) break;
+      const h0 = hf.heightAt(x, z);
+      let bestCost = Infinity;
+      let bestA = h;
+      let bestDrop = 0;
+      for (const da of cand) {
+        const a = h + da;
+        const px = x + Math.sin(a) * STEP;
+        const pz = z + Math.cos(a) * STEP;
+        const drop = h0 - hf.heightAt(px, pz);
+        const n = hf.normalAt(px, pz);
+        const slope = (Math.acos(Math.max(-1, Math.min(1, n.y))) * 180) / Math.PI;
+        // Montee penalisee fortement, paroi trop raide moderee, virage leger.
+        const cost = -drop * 2 + Math.max(0, -drop) * 6 + Math.max(0, slope - maxSlopeDeg) * 0.05 + Math.abs(da) * 0.85;
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestA = a;
+          bestDrop = drop;
+        }
+      }
+      // Fond de vallee plat : on arrete le trace (un skieur ne repart pas du plat).
+      flatRun = bestDrop < 0.03 ? flatRun + 1 : 0;
+      h = bestA;
+      x += Math.sin(h) * STEP;
+      z += Math.cos(h) * STEP;
+      walked += STEP;
+    }
+    if (flatRun >= 4) break;
+    // Decalage lateral perpendiculaire au cap courant du trace.
+    gates.push(groundGate(hf, x - Math.cos(h) * lat, z + Math.sin(h) * lat, r));
+  }
+  return gates;
+}
+
+/** Point de depart skiable situe au-dessus de (x, z) : pente moderee, sans paroi sur le trajet. */
+function startAbove(hf: Heightfield, x: number, z: number, yaw: number, maxBack = 140): { x: number; z: number } {
+  let fallback = { x: x - Math.sin(yaw) * 60, z: z - Math.cos(yaw) * 60 };
+  let bestScore = Infinity;
+  for (let t = 30; t <= maxBack; t += 10) {
+    const sx = x - Math.sin(yaw) * t;
+    const sz = z - Math.cos(yaw) * t;
+    const n = hf.normalAt(sx, sz);
+    const slope = (Math.acos(Math.max(-1, Math.min(1, n.y))) * 180) / Math.PI;
+    let worst = 0;
+    for (let k = 1; k <= 5; k++) {
+      const nk = hf.normalAt(sx + ((x - sx) * k) / 6, sz + ((z - sz) * k) / 6);
+      worst = Math.max(worst, (Math.acos(Math.max(-1, Math.min(1, nk.y))) * 180) / Math.PI);
+    }
+    if (slope < 10 || slope > 36 || worst > 46) continue;
+    const score = Math.abs(t - 60) + Math.max(0, slope - 30) * 2;
+    if (score < bestScore) {
+      bestScore = score;
+      fallback = { x: sx, z: sz };
+    }
+  }
+  return fallback;
+}
+
 /** Construit les activites a partir des sites du monde (deterministe). */
 export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn: SpawnPoint): ActivityDef[] {
   const acts: ActivityDef[] = [];
@@ -69,7 +152,7 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
     description: 'Descente chronométrée : passez les 6 portes dans l’ordre.',
     kind: 'gates',
     site: { x: flagX, z: flagZ, yaw: head },
-    gates: lineGround(hf, spawn.x, spawn.z, head, [[45, 0], [95, 6], [145, -6], [195, 6], [245, -5], [295, 0]], 9),
+    gates: descentGates(hf, flagX, flagZ, head, [[22, 0], [44, 6], [66, -6], [88, 5], [110, -5], [132, 0]], 9),
     target: 0,
     timeLimit: 100,
     credits: 150,
@@ -86,7 +169,7 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       description: '8 portes serrées en alternance : carving précis obligatoire.',
       kind: 'gates',
       site: { x: sx, z: sz, yaw },
-      gates: lineGround(hf, sx, sz, yaw, [[24, -5], [44, 5], [64, -5.5], [84, 5.5], [104, -5], [124, 5], [144, -5.5], [164, 5]], 5.5),
+      gates: descentGates(hf, sx, sz, yaw, [[24, -5], [44, 5], [64, -5.5], [84, 5.5], [104, -5], [124, 5], [144, -5.5], [164, 5]], 5.5, 36),
       target: 0,
       timeLimit: 90,
       credits: 180,
@@ -107,16 +190,19 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
   });
   {
     const area = features.areas.find((a) => a.id === 'freeride-bois') ?? features.areas[0];
-    const sx = area.x - Math.sin(head) * 60;
-    const sz = area.z - Math.cos(head) * 60;
+    const dFr = downhillAt(hf, area.x, area.z);
+    const yawFr = dFr.slope > 0.08 ? dFr.yaw : head;
+    const stFr = startAbove(hf, area.x, area.z, yawFr);
+    const sx = stFr.x;
+    const sz = stFr.z;
     acts.push({
       id: 'ski-freeride',
       discipline: 'ski',
       name: 'Freeride — Bois du Valmont',
       description: '5 portes en hors-piste, entre les sapins.',
       kind: 'gates',
-      site: { x: sx, z: sz, yaw: head },
-      gates: lineGround(hf, sx, sz, head, [[35, 0], [80, 10], [125, -8], [170, 6], [215, 0]], 10),
+      site: { x: sx, z: sz, yaw: yawFr },
+      gates: descentGates(hf, sx, sz, yawFr, [[24, 0], [46, 7], [68, -6], [90, 5], [112, 0]], 10),
       target: 0,
       timeLimit: 120,
       credits: 160,
@@ -134,18 +220,18 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
     const fz = Math.cos(yaw);
     const sx = kicker1.x - fx * 34;
     const sz = kicker1.z - fz * 34;
+    // Parcours du park : les portes suivent la descente a partir du tremplin 1.
+    const dPark = downhillAt(hf, kicker1.x, kicker1.z);
+    const yawPark = dPark.slope > 0.08 ? dPark.yaw : yaw;
+    const stPark = startAbove(hf, kicker1.x, kicker1.z, yawPark);
     acts.push({
       id: 'sb-snowpark',
       discipline: 'snowboard',
       name: 'Snowpark du Valmont',
       description: 'Tremplins puis rails : passez les 3 portes du park.',
       kind: 'gates',
-      site: { x: sx, z: sz, yaw },
-      gates: [
-        groundGate(hf, kicker1.x + fx * 22, kicker1.z + fz * 22, 8),
-        groundGate(hf, kicker2.x + fx * 24, kicker2.z + fz * 24, 8),
-        groundGate(hf, (rail1.x + rail2.x) / 2 + fx * 2, (rail1.z + rail2.z) / 2 + fz * 2, 6),
-      ],
+      site: { x: stPark.x, z: stPark.z, yaw: yawPark },
+      gates: descentGates(hf, stPark.x, stPark.z, yawPark, [[24, 0], [46, 7], [68, -6]], 8, 34),
       target: 0,
       timeLimit: 80,
       credits: 200,
@@ -199,8 +285,9 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
   {
     const area = features.areas.find((a) => a.id === 'freeride-couloir') ?? features.areas[0];
     const yaw = downhillAt(hf, area.x, area.z).yaw;
-    const sx = area.x - Math.sin(yaw) * 70;
-    const sz = area.z - Math.cos(yaw) * 70;
+    const stSb = startAbove(hf, area.x, area.z, yaw);
+    const sx = stSb.x;
+    const sz = stSb.z;
     acts.push({
       id: 'sb-freeride',
       discipline: 'snowboard',
@@ -208,7 +295,7 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       description: '5 portes en poudreuse dans le couloir.',
       kind: 'gates',
       site: { x: sx, z: sz, yaw },
-      gates: lineGround(hf, sx, sz, yaw, [[35, 0], [80, 9], [125, -9], [170, 7], [215, 0]], 10),
+      gates: descentGates(hf, sx, sz, yaw, [[35, 0], [80, 9], [125, -9], [170, 7], [215, 0]], 10, 38),
       target: 0,
       timeLimit: 120,
       credits: 170,
@@ -390,7 +477,16 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
       description: 'Suivez la piste balisée et passez toutes les portes.',
       kind: 'gates',
       site: { x: p0.x, z: p0.z, yaw: Math.atan2(p1.x - p0.x, p1.z - p0.z) },
-      gates: sledTrack.points.slice(1).map((p) => groundGate(hf, p.x, p.z, 9)),
+      // Portes le long d'un trace qui descend (la piste balisee peut traverser un creux).
+      gates: descentGates(
+        hf,
+        p0.x,
+        p0.z,
+        Math.atan2(p1.x - p0.x, p1.z - p0.z),
+        Array.from({ length: 15 }, (_, i) => [34 * (i + 1), 0] as [number, number]),
+        9,
+        40,
+      ),
       target: 0,
       timeLimit: 120,
       credits: 160,
@@ -549,16 +645,43 @@ export function buildActivities(hf: Heightfield, features: WorldFeatures, spawn:
     const iceTrack = features.tracks.find((t) => t.discipline === 'skating');
     if (iceTrack && iceTrack.points.length >= 4) {
       const pts = iceTrack.points;
-      const p0 = pts[0];
-      const p1 = pts[1];
+      // La boucle de course reste sur la glace plate du lac : on la resserre vers le
+      // centre jusqu'a ce que tous les points soient sur le lac et sans pente.
+      const cxL = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+      const czL = pts.reduce((a, p) => a + p.z, 0) / pts.length;
+      const sc = { h: 0, lake: false, massifIdx: -1, massifD: 1, ridge: 0, glacier: 0 };
+      let loopPts: Array<{ x: number; z: number }> = pts.slice();
+      for (const fTry of [1, 0.85, 0.7, 0.58, 0.48, 0.4]) {
+        // (boucle la plus grande qui reste entierement sur la glace du lac)
+        const cand = pts.map((p) => ({ x: clampD(cxL + (p.x - cxL) * fTry), z: clampD(czL + (p.z - czL) * fTry) }));
+        let ok = true;
+        for (let i = 0; i < cand.length && ok; i++) {
+          const a = cand[i];
+          const b = cand[(i + 1) % cand.length];
+          for (let k = 0; k < 5; k++) {
+            const qx = a.x + ((b.x - a.x) * k) / 5;
+            const qz = a.z + ((b.z - a.z) * k) / 5;
+            hf.coreAt(qx, qz, sc);
+            const n = hf.normalAt(qx, qz);
+            if (!sc.lake || n.y < 0.93) {
+              ok = false;
+              break;
+            }
+          }
+        }
+        loopPts = cand;
+        if (ok) break;
+      }
+      const p0 = loopPts[0];
+      const p1 = loopPts[1];
       acts.push({
         id: 'pat-course',
         discipline: 'skating',
         name: 'Course de patinage',
         description: 'Un tour complet de la piste de glace : portes dans l’ordre.',
         kind: 'gates',
-        site: { x: clampD(p0.x), z: clampD(p0.z), yaw: Math.atan2(p1.x - p0.x, p1.z - p0.z) },
-        gates: [...pts.slice(1), pts[0]].map((p) => groundGate(hf, clampD(p.x), clampD(p.z), 10)),
+        site: { x: p0.x, z: p0.z, yaw: Math.atan2(p1.x - p0.x, p1.z - p0.z) },
+        gates: [...loopPts.filter((_, i) => i % 2 === 0).slice(1), loopPts[0]].map((p) => groundGate(hf, p.x, p.z, 12)),
         target: 0,
         timeLimit: 120,
         credits: 210,
