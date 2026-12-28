@@ -454,6 +454,18 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
         { id: 'thermal-valmont', name: 'Thermal du Valmont', x: zone.x + 40, z: zone.z + 40, y0: zone.y - 10, y1: zone.y + 520, r: 105, strength: 5.5 },
         { id: 'subsidence-valmont', name: 'Subsidence du Valmont', x: zone.x - 230, z: zone.z + 150, y0: zone.y - 20, y1: zone.y + 420, r: 120, strength: -3.0 },
       );
+      // Le decollage parapente est place face au thermal : 300 m en amont de la colonne, sur
+      // une pente de ~54 deg qui descend vers la vallee (vol plane verifie jusqu'au thermal).
+      const pgSite = launchSites.find((s) => s.id === 'pg-valmont');
+      const therm = airCurrents.find((c) => c.id === 'thermal-valmont');
+      if (pgSite && therm) {
+        const a = 5.2;
+        const R = 300;
+        pgSite.x = therm.x + Math.sin(a) * R;
+        pgSite.z = therm.z + Math.cos(a) * R;
+        pgSite.y = hf.heightAt(pgSite.x, pgSite.z);
+        pgSite.yaw = Math.atan2(therm.x - pgSite.x, therm.z - pgSite.z);
+      }
     }
     pois.push({ id: 'belvedere', name: 'Belvédère du Valmont', x: best.x, y: best.h, z: best.z, note: 'Passerelle de décollage wingsuit' });
   }
@@ -645,7 +657,7 @@ export function buildWorldFeatures(hf: Heightfield, spawn: SpawnPoint): WorldFea
             if (d < minR) minR = d;
           }
           if (minR < 80) continue;
-          lake = { x, z, r: Math.min(170, Math.max(80, minR * 0.85)) };
+          lake = { x, z, r: Math.min(170, Math.max(55, minR * 0.85)) };
           break outerLake;
         }
       }
