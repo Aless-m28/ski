@@ -1,0 +1,38 @@
+name: Sync Lot 3 source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download archive
+        run: |
+          curl -fsSL -X POST --retry 5 --retry-delay 3 -o /tmp/lot3.tar.gz "https://temp.sh/UEGwc/alpine-lot3.tar.gz"
+          echo "a4383ab192efb89db4a16fb1c4475558d2dccb7e2776a1d4c3392f285fc6a709  /tmp/lot3.tar.gz" | sha256sum -c -
+      - name: Apply archive
+        run: |
+          rm -rf /tmp/incoming && mkdir -p /tmp/incoming
+          tar -xzf /tmp/lot3.tar.gz -C /tmp/incoming
+          rsync -a --delete --exclude '.git' --exclude '.github' /tmp/incoming/ ./
+          git checkout HEAD -- .github/workflows
+          git add -A
+          git status --short | head -40
+      - name: Commit and push
+        run: |
+          git config user.name "Aless-m28"
+          git config user.email "malessio869@gmail.com"
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "Lot 3 : disciplines spéciales, zones, activités, contenu long, son et finitions" -m "🤖 Generated with Freebuff" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+            git push origin HEAD:main
+          fi
