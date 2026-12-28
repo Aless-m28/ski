@@ -4,6 +4,7 @@
  * voie d'escalade, snowpark jouable (halfpipe + kickers) et slalom de la Combe.
  */
 import * as THREE from 'three';
+import { mergeRigidGroup } from './optimize';
 import { COMBE_SLALOM_GATES } from '../game/courses';
 import {
   LAKE,
@@ -30,7 +31,9 @@ export interface SportZonesRender {
   setGateProgress(zoneId: string | null, passed: number): void;
   /** N'affiche qu'un jeu de portes (slalom, rails…) ou tous si null. */
   setGateFocus(zoneId: string | null, key: string | null): void;
-  update(time: number): void;
+  update(time: number, cameraPos?: THREE.Vector3): void;
+  /** Nombre de zones dont la géométrie a déjà été construite (chargement paresseux). */
+  builtCount(): number;
   dispose(): void;
 }
 
@@ -80,17 +83,20 @@ interface ThermalStream {
   spin: number;
 }
 
-interface ThermalCloud {
-  sprite: THREE.Sprite;
-  cx: number;
-  cz: number;
-  baseY: number;
-  r: number;
-  height: number;
-  phase: number;
-  speed: number;
-  size: number;
-  angle: number;
+interface ThermalClouds {
+  points: THREE.Points;
+  positions: Float32Array;
+  seeds: Array<{
+    cx: number;
+    cz: number;
+    baseY: number;
+    r: number;
+    height: number;
+    phase: number;
+    speed: number;
+    size: number;
+    angle: number;
+  }>;
 }
 
 interface BirdRig {
@@ -412,7 +418,7 @@ export function createSportZones(lowPower = false): SportZonesRender {
   const activeMats: THREE.MeshStandardMaterial[] = [];
   const pulses: Pulse[] = [];
   const streams: ThermalStream[] = [];
-  const clouds: ThermalCloud[] = [];
+  const cloudSets: ThermalClouds[] = [];
   const birds: BirdRig[] = [];
   const windRibbons: WindRibbon[] = [];
   let climbTarget: ClimbTarget | null = null;
@@ -518,11 +524,13 @@ export function createSportZones(lowPower = false): SportZonesRender {
     box(g, 0.42, 0.12, 0.42, shared.dark, 0, 0.06, 0);
     const marker: GateMarker = {
       group: g,
-      mats: [mat, flagMat],
-      baseColors: [new THREE.Color(color).getHex(), new THREE.Color(color).getHex()],
+      mats: [flagMat],
+      baseColors: [new THREE.Color(color).getHex()],
       passedColor: new THREE.Color('#ffd166').getHex(),
       wasPassed: null,
     };
+    g.userData.tintMat = flagMat;
+    void mat;
     rig.group.add(g);
     return marker;
   }
@@ -634,6 +642,7 @@ export function createSportZones(lowPower = false): SportZonesRender {
     cyl(g, 0.075, 0.11, 5.9, shared.metal, 0, 2.95, 0, 8);
     const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), accent);
     orb.position.set(0, 6.5, 0);
+    orb.userData.noMerge = true;
     g.add(orb);
     pulses.push({ obj: orb, baseScale: 1, amp: 0.16, speed: 2.5, phase: zone.start.x * 0.07 });
     const ring = addMesh(g, new THREE.TorusGeometry(0.95, 0.06, 5, 20), accent, 0, 5.55, 0);
@@ -687,8 +696,8 @@ export function createSportZones(lowPower = false): SportZonesRender {
         bead.position.set(side * r.r * 0.8, 0, 0.1);
         g.add(bead);
       }
+      // Anneaux statiques : fusionnés avec le reste de la zone (2 appels au total).
       rig.group.add(g);
-      pulses.push({ obj: g, baseScale: 1, amp: 0.035, speed: 2.1, phase: i * 0.9 });
     }
   }
 
@@ -709,6 +718,7 @@ export function createSportZones(lowPower = false): SportZonesRender {
     cyl(g, 0.07, 0.09, 2.4, shared.metal, 0, 1.2, 0, 6);
     const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), mast);
     beacon.position.set(0, 3.1, 0);
+    beacon.userData.noMerge = true;
     g.add(beacon);
     pulses.push({ obj: beacon, baseScale: 1, amp: 0.14, speed: 2.6, phase: 0 });
     rig.group.add(g);
@@ -757,9 +767,134 @@ export function createSportZones(lowPower = false): SportZonesRender {
     return mesh;
   }
 
+  // ── Zones construites à la demande (proximité ou téléportation) ────────────
+  const builders = new Map<string, () => void>();
+  const built = new Set<string>();
+  let activeZone: string | null = null;
+  const zoneCenters = new Map<string, { x: number; z: number }>();
+  for (const z of ZONES) zoneCenters.set(z.id, { x: z.center.x, z: z.center.z });
+  {
+    let sx = 0;
+    let sz = 0;
+    for (const gate of COMBE_SLALOM_GATES) {
+      sx += gate.x;
+      sz += gate.z;
+    }
+    const n = Math.max(1, COMBE_SLALOM_GATES.length);
+    zoneCenters.set('combe', { x: sx / n, z: sz / n });
+  }
+  const buildDist = low ? 145 : 190;
+  const renderDist = low ? 175 : 225;
+
+  function optimizeRig(rig: ZoneRig): void {
+    // Groupes de balises / drapeaux thermiques : un seul maillage teintable chacun.
+    const tintGroups: THREE.Group[] = [];
+    rig.group.traverse((o) => {
+      if (o.userData.tintMat) tintGroups.push(o as THREE.Group);
+    });
+    for (const marker of Object.values(rig.gateSets).flat()) {
+      if (!marker.group.userData.tintMat) {
+        marker.group.userData.tintMat = marker.mats[0];
+        tintGroups.push(marker.group);
+      }
+    }
+    // Seules les balises de jeu (gateSets) restent des groupes séparés (visibilité,
+    // couleur « passée », échelle). Les drapeaux décoratifs sont absorbés dans le
+    // maillage statique de la zone.
+    const gateGroups = new Set<THREE.Group>();
+    for (const marker of Object.values(rig.gateSets).flat()) gateGroups.add(marker.group);
+    const unique = [...new Set(tintGroups)];
+    const keepMats = new Set<THREE.Material>();
+    const decoOnly = new Set<THREE.Material>();
+    for (const g of unique) {
+      if (gateGroups.has(g)) {
+        const mat = (g.userData.tintMat as THREE.MeshStandardMaterial | undefined) ?? null;
+        if (mat) mergeRigidGroup(g, { singleMaterial: mat, name: 'balise' });
+        g.userData.noMerge = true;
+        g.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.isMesh && mesh.material && !Array.isArray(mesh.material)) keepMats.add(mesh.material);
+        });
+      } else {
+        delete g.userData.tintMat;
+        g.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.isMesh && rig.mats.includes(mesh.material as THREE.MeshStandardMaterial)) {
+            decoOnly.add(mesh.material as THREE.Material);
+          }
+        });
+      }
+    }
+    for (const m of decoOnly) {
+      if (keepMats.has(m)) continue;
+      const sm = m as THREE.MeshStandardMaterial;
+      sm.emissiveIntensity = 0;
+      sm.emissive?.setRGB(0, 0, 0);
+    }
+    if (decoOnly.size > 0) {
+      const kept: THREE.MeshStandardMaterial[] = [];
+      const keptBase: number[] = [];
+      for (let i = 0; i < rig.mats.length; i++) {
+        const m = rig.mats[i];
+        if (decoOnly.has(m) && !keepMats.has(m)) continue;
+        kept.push(m);
+        keptBase.push(rig.baseEmissive[i] ?? 0.4);
+      }
+      rig.mats = kept;
+      rig.baseEmissive = keptBase;
+    }
+    for (const variant of Object.values(rig.gateSets)) {
+      for (const marker of variant) {
+        const tint = marker.mats.find((m) => !m.map) ?? marker.mats[0];
+        if (tint) {
+          marker.mats = [tint];
+          marker.baseColors = [marker.baseColors[0] ?? tint.color.getHex()];
+          marker.wasPassed = null;
+        }
+      }
+    }
+    // Pousses, nuages, oiseaux, anneaux et autres objets animés sont marqués noMerge.
+    mergeRigidGroup(rig.group, { name: `zone-${rig.group.name.replace('zone:', '')}` });
+  }
+
+  function refreshActive(): void {
+    activeMats.length = 0;
+    for (const [id, rig] of rigs) {
+      const active = id === activeZone;
+      for (let i = 0; i < rig.mats.length; i++) {
+        const mat = rig.mats[i];
+        const base = rig.baseEmissive[i] ?? 0.4;
+        mat.emissiveIntensity = base * (active ? 1.85 : 1);
+      }
+      if (active && rig.accent instanceof THREE.MeshStandardMaterial) activeMats.push(rig.accent);
+      rig.group.userData.active = active && id !== 'combe';
+    }
+    if (climbTarget) {
+      climbTarget.zoneActive = activeZone === 'voie-cristaux';
+      updateClimbTarget();
+    }
+  }
+
+  function ensureZone(id: string): ZoneRig | null {
+    const key = id.split('#')[0];
+    if (!built.has(key)) {
+      const build = builders.get(key);
+      if (!build) return null;
+      built.add(key);
+      build();
+      const rig = rigs.get(key);
+      if (rig) {
+        optimizeRig(rig);
+        rig.group.visible = true;
+      }
+      refreshActive();
+    }
+    return rigs.get(key) ?? null;
+  }
+
   // ── 1. Wingsuit : falaise de l'Aigle ───────────────────────────────────────
 
-  {
+  builders.set('wingsuit-falaise', () => {
     const zone = ZONES.find((z) => z.id === 'wingsuit-falaise') as SportZone;
     const rig = newRig(zone.id);
     const startY = zone.start.y ?? heightAt(zone.start.x, zone.start.z) + 24;
@@ -805,11 +940,11 @@ export function createSportZones(lowPower = false): SportZonesRender {
     startBeacon(rig, zone);
     if (zone.rings) buildRings(rig, zone.rings, zone.start, zone.landing!, '#f97316');
     if (zone.landing) buildLanding(rig, zone.landing.x, zone.landing.y, zone.landing.z, zone.landing.r, '#f97316');
-  }
+  });
 
   // ── 2. Parapente : décollage du Belvédère + thermiques ─────────────────────
 
-  {
+  builders.set('parapente-belvedere', () => {
     const zone = ZONES.find((z) => z.id === 'parapente-belvedere') as SportZone;
     const rig = newRig(zone.id);
     const startY = zone.start.y ?? heightAt(zone.start.x, zone.start.z) + 12;
@@ -907,24 +1042,13 @@ export function createSportZones(lowPower = false): SportZonesRender {
         rig.group.add(points);
         streams.push({ points, positions, seeds, cx: th.x, cz: th.z, baseY: base, r: th.r, height, spin: layer === 0 ? 0.34 : -0.26 });
       }
-      // 2) Volutes / nuages montants translucides.
+      // 2) Volutes / nuages montants translucides : un seul Points par thermique.
       if (puffTex) {
         const cloudCount = low ? 4 : 7;
+        const cloudPos = new Float32Array(cloudCount * 3);
+        const cloudSeeds: ThermalClouds['seeds'] = [];
         for (let i = 0; i < cloudCount; i++) {
-          const mat = new THREE.SpriteMaterial({
-            map: puffTex,
-            color: i % 2 === 0 ? '#f4fbff' : '#d9efff',
-            transparent: true,
-            opacity: 0.16,
-            depthWrite: false,
-            rotation: (i * 1.7) % (Math.PI * 2),
-          });
-          const sprite = new THREE.Sprite(mat);
-          sprite.position.set(th.x, base + 10, th.z);
-          sprite.renderOrder = 5;
-          rig.group.add(sprite);
-          clouds.push({
-            sprite,
+          cloudSeeds.push({
             cx: th.x,
             cz: th.z,
             baseY: base,
@@ -936,12 +1060,30 @@ export function createSportZones(lowPower = false): SportZonesRender {
             angle: i * 2.2,
           });
         }
+        const cGeo = new THREE.BufferGeometry();
+        cGeo.setAttribute('position', new THREE.BufferAttribute(cloudPos, 3));
+        const cMat = new THREE.PointsMaterial({
+          map: puffTex,
+          color: '#e9f5ff',
+          size: low ? 22 : 28,
+          sizeAttenuation: true,
+          transparent: true,
+          opacity: 0.22,
+          depthWrite: false,
+          fog: true,
+        });
+        const cPoints = new THREE.Points(cGeo, cMat);
+        cPoints.frustumCulled = false;
+        cPoints.renderOrder = 5;
+        rig.group.add(cPoints);
+        cloudSets.push({ points: cPoints, positions: cloudPos, seeds: cloudSeeds });
       }
       // 3) Oiseaux planeurs qui spiralent dans l'ascendance.
       const birdMat = ownMat(rig, '#2a2520', 0.05, { roughness: 0.85, side: THREE.DoubleSide });
-      const birdCount = low ? 2 : 3;
+      const birdCount = low ? 0 : 1; // un planeur par thermique en qualité haute (6 appels économisés)
       for (let i = 0; i < birdCount; i++) {
         const bird = new THREE.Group();
+        bird.userData.noMerge = true;
         const body = addMesh(bird, new THREE.ConeGeometry(0.16, 1.1, 5), birdMat, 0, 0, 0);
         body.rotation.x = Math.PI / 2;
         const makeWing = (dir: number): THREE.Mesh => {
@@ -1021,11 +1163,11 @@ export function createSportZones(lowPower = false): SportZonesRender {
         travel: 115,
       });
     }
-  }
+  });
 
   // ── 3. Motoneige : circuit des Bergers ─────────────────────────────────────
 
-  {
+  builders.set('circuit-snowmobile', () => {
     const zone = ZONES.find((z) => z.id === 'circuit-snowmobile') as SportZone;
     const rig = newRig(zone.id);
     const cx = zone.center.x;
@@ -1111,11 +1253,11 @@ export function createSportZones(lowPower = false): SportZonesRender {
     const fwx = Math.sin(yaw);
     const fwz = Math.cos(yaw);
     signPost(rig, 'CIRCUIT MOTONEIGE', '#6d28d9', '#f5f3ff', zone.start.x + rtx * 6.4 + fwx * 2.4, zone.start.z + rtz * 6.4 + fwz * 2.4, zone.start.x, zone.start.z, 3.8);
-  }
+  });
 
   // ── 4. VTT : sentier des Arolles ───────────────────────────────────────────
 
-  {
+  builders.set('vtt-sentier', () => {
     const zone = ZONES.find((z) => z.id === 'vtt-sentier') as SportZone;
     const rig = newRig(zone.id);
     const routePts: Array<{ x: number; z: number }> = [zone.start, ...((zone.gates ?? []) as Gate[])];
@@ -1231,11 +1373,11 @@ export function createSportZones(lowPower = false): SportZonesRender {
     const rtx = Math.cos(syaw);
     const rtz = -Math.sin(syaw);
     signPost(rig, 'SENTIER VTT DES AROLLES', '#15803d', '#f0fdf4', zone.start.x + rtx * 5.4 + Math.sin(syaw) * 10.0, zone.start.z + rtz * 5.4 + Math.cos(syaw) * 10.0, zone.start.x, zone.start.z, 4.2);
-  }
+  });
 
   // ── 5. Lac gelé de Valmont ─────────────────────────────────────────────────
 
-  {
+  builders.set('lac-glace', () => {
     const zone = ZONES.find((z) => z.id === 'lac-glace') as SportZone;
     const rig = newRig(zone.id);
     const cx = LAKE.cx;
@@ -1320,11 +1462,11 @@ export function createSportZones(lowPower = false): SportZonesRender {
     // Panneau sur la berge, à droite du départ et face à la caméra.
     signPost(rig, 'LAC GELÉ · PATINAGE', '#0e7490', '#ecfeff', cx + 8.6, cz + 22.5, cx, cz + 33, 4.2, iceHeightAt(cx + 8.6, cz + 22.5) - 0.06, shared.wood);
     startBeacon(rig, zone);
-  }
+  });
 
   // ── 6. Voie des Cristaux : paroi d'escalade ────────────────────────────────
 
-  {
+  builders.set('voie-cristaux', () => {
     const zone = ZONES.find((z) => z.id === 'voie-cristaux') as SportZone;
     const rig = newRig(zone.id);
     const sx = zone.start.x;
@@ -1447,6 +1589,8 @@ export function createSportZones(lowPower = false): SportZonesRender {
     const targetAlt = addMesh(wall, targetGeo, targetAltMat, 0, 0, 0);
     targetPrimary.visible = false;
     targetAlt.visible = false;
+    targetPrimary.userData.noMerge = true;
+    targetAlt.userData.noMerge = true;
     targetPrimary.renderOrder = 4;
     targetAlt.renderOrder = 4;
     climbTarget = {
@@ -1513,11 +1657,11 @@ export function createSportZones(lowPower = false): SportZonesRender {
     // Panneau déporté à droite de la paroi, face à la caméra du départ.
     signPost(rig, 'VOIE DES CRISTAUX · 46 M', '#be123c', '#fff1f2', sx + 5.2, sz + 1.6, sx, sz + 26, 3.5, heightAt(sx + 5.2, sz + 1.6));
     startBeacon(rig, zone);
-  }
+  });
 
   // ── 7. Snowpark des Arolles : halfpipe + kickers jouables ──────────────────
 
-  {
+  builders.set('snowpark-arolles', () => {
     const zone = ZONES.find((z) => z.id === 'snowpark-arolles') as SportZone;
     const rig = newRig(zone.id);
     const cx = SNOWPARK.cx;
@@ -1621,11 +1765,11 @@ export function createSportZones(lowPower = false): SportZonesRender {
     }
     // Panneau déporté à droite du départ, face au joueur.
     signPost(rig, 'SNOWPARK · HALFPIPE & KICKERS', '#4f46e5', '#eef2ff', zone.start.x - 6.4, zone.start.z + 2.4, zone.start.x, zone.start.z, 4.0);
-  }
+  });
 
   // ── 8. Slalom de la Combe du Chamois ───────────────────────────────────────
 
-  {
+  builders.set('combe', () => {
     const rig = newRig('combe');
     const gates: GateMarker[] = [];
     const list = COMBE_SLALOM_GATES;
@@ -1668,7 +1812,7 @@ export function createSportZones(lowPower = false): SportZonesRender {
       });
     }
     rig.gateSets.course = gates;
-  }
+  });
 
   // ── API ────────────────────────────────────────────────────────────────────
 
@@ -1687,27 +1831,15 @@ export function createSportZones(lowPower = false): SportZonesRender {
   }
 
   function setActive(zoneId: string | null): void {
-    activeMats.length = 0;
-    for (const [id, rig] of rigs) {
-      const active = id === zoneId;
-      for (let i = 0; i < rig.mats.length; i++) {
-        const mat = rig.mats[i];
-        const base = rig.baseEmissive[i] ?? 0.4;
-        mat.emissiveIntensity = base * (active ? 1.85 : 1);
-      }
-      if (active && rig.accent instanceof THREE.MeshStandardMaterial) activeMats.push(rig.accent);
-      rig.group.userData.active = active && id !== 'combe';
-    }
-    if (climbTarget) {
-      climbTarget.zoneActive = zoneId === 'voie-cristaux';
-      updateClimbTarget();
-    }
+    activeZone = zoneId;
+    if (zoneId) ensureZone(zoneId);
+    refreshActive();
   }
 
   function resolveGateSet(key: string): { rig: ZoneRig; markers: GateMarker[] } | null {
     const [base, variantRaw] = key.split('#');
     const variant = variantRaw ?? 'course';
-    const rig = rigs.get(base);
+    const rig = ensureZone(base);
     if (!rig) return null;
     const markers = rig.gateSets[variant];
     if (!markers) return null;
@@ -1716,7 +1848,7 @@ export function createSportZones(lowPower = false): SportZonesRender {
 
   function setGateFocus(zoneId: string | null, key: string | null): void {
     if (!zoneId) return;
-    const rig = rigs.get(zoneId);
+    const rig = ensureZone(zoneId);
     if (!rig) return;
     const focus = key ? (key.includes('#') ? key.split('#')[1] : 'course') : null;
     for (const [variant, markers] of Object.entries(rig.gateSets)) {
@@ -1727,6 +1859,7 @@ export function createSportZones(lowPower = false): SportZonesRender {
 
   function setGateProgress(zoneId: string | null, passed: number): void {
     if (!zoneId) return;
+    ensureZone(zoneId);
     if (zoneId === 'voie-cristaux') {
       if (climbTarget) {
         climbTarget.passed = Math.max(0, Math.floor(passed));
@@ -1753,7 +1886,23 @@ export function createSportZones(lowPower = false): SportZonesRender {
     }
   }
 
-  function update(time: number): void {
+  function update(time: number, cameraPos?: THREE.Vector3): void {
+    // Chargement paresseux + disparition des zones lointaines.
+    if (cameraPos) {
+      let budget = 1;
+      for (const [id, c] of zoneCenters) {
+        const dist = Math.hypot(cameraPos.x - c.x, cameraPos.z - c.z);
+        if (!built.has(id)) {
+          if (dist < buildDist && budget > 0 && id !== activeZone) {
+            ensureZone(id);
+            budget--;
+          }
+        } else {
+          const rig = rigs.get(id);
+          if (rig) rig.group.visible = id === activeZone || dist < renderDist;
+        }
+      }
+    }
     for (const p of pulses) {
       if (p.amp > 0) {
         const s = p.baseScale + Math.sin(time * p.speed + p.phase) * p.amp;
@@ -1775,21 +1924,19 @@ export function createSportZones(lowPower = false): SportZonesRender {
       }
       (st.points.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
-    // Volutes nuageuses montantes.
-    for (const c of clouds) {
-      const cyc = (time * c.speed + c.phase) % 1;
-      const ang = c.angle + time * 0.08 + cyc * 1.8;
-      const rad = c.r * (0.7 + cyc * 0.5);
-      c.sprite.position.set(
-        c.cx + Math.cos(ang) * rad,
-        c.baseY + 8 + cyc * c.height,
-        c.cz + Math.sin(ang) * rad,
-      );
-      const sc = c.size * (0.7 + cyc * 0.55);
-      c.sprite.scale.set(sc, sc * 0.72, 1);
-      const mat = c.sprite.material as THREE.SpriteMaterial;
-      mat.opacity = Math.sin(Math.min(1, Math.max(0, cyc)) * Math.PI) * 0.2;
-      mat.rotation += 0.0015;
+    // Volutes nuageuses montantes (Points : 1 appel par thermique).
+    for (const set of cloudSets) {
+      const { positions, seeds } = set;
+      for (let i = 0; i < seeds.length; i++) {
+        const c = seeds[i];
+        const cyc = (time * c.speed + c.phase) % 1;
+        const ang = c.angle + time * 0.08 + cyc * 1.8;
+        const rad = c.r * (0.7 + cyc * 0.5);
+        positions[i * 3] = c.cx + Math.cos(ang) * rad;
+        positions[i * 3 + 1] = c.baseY + 8 + cyc * c.height;
+        positions[i * 3 + 2] = c.cz + Math.sin(ang) * rad;
+      }
+      (set.points.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
     // Traînées de vent : glissent dans le sens du flux, avec un léger balancement.
     for (const w of windRibbons) {
@@ -1859,7 +2006,12 @@ export function createSportZones(lowPower = false): SportZonesRender {
     });
     group.clear();
     rigs.clear();
+    built.clear();
+    builders.clear();
   }
 
-  return { group, setActive, setGateProgress, setGateFocus, update, dispose };
+  // La combe est la seule zone construite au démarrage (autour du point de départ).
+  ensureZone('combe');
+
+  return { group, setActive, setGateProgress, setGateFocus, update, builtCount: () => built.size, dispose };
 }

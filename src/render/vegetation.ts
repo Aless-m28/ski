@@ -30,7 +30,7 @@ interface TreeSpec {
 }
 
 /** Sapin stylisé sculpté : étages de branches vertes + calottes de neige. */
-function createFirGeometry(spec: TreeSpec): THREE.BufferGeometry {
+function createFirGeometry(spec: TreeSpec, lite = false): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
   const cA = new THREE.Color(spec.foliageA);
@@ -48,7 +48,7 @@ function createFirGeometry(spec: TreeSpec): THREE.BufferGeometry {
 
   const range = Math.max(0.001, spec.radius * 0.075);
   const trunkTop = spec.height * 0.26;
-  const tSeg = 6;
+  const tSeg = lite ? 4 : 6;
   for (let j = 0; j < tSeg; j++) {
     const a0 = (j / tSeg) * Math.PI * 2;
     const a1 = ((j + 1) / tSeg) * Math.PI * 2;
@@ -64,7 +64,10 @@ function createFirGeometry(spec: TreeSpec): THREE.BufferGeometry {
     push(t0, trunkB);
   }
 
-  const { height, radius, tiers, segments, seed } = spec;
+  const { height, radius, seed } = spec;
+  // Niveau de détail bas : moins d'étages et de segments (~40 % des triangles).
+  const tiers = lite ? Math.max(2, Math.floor(spec.tiers * 0.66)) : spec.tiers;
+  const segments = lite ? 6 : spec.segments;
   const span = height * 0.84;
   for (let i = 0; i < tiers; i++) {
     const f = i / tiers;
@@ -215,6 +218,8 @@ export interface VegetationResult {
   colliders: Collider[];
   treeCount: number;
   rockCount: number;
+  /** Ajuste les niveaux de détail (arbres proches/loin, rochers) selon la caméra. */
+  updateLod(cameraPos: THREE.Vector3, force?: boolean): void;
 }
 
 /**
@@ -289,6 +294,7 @@ export function createVegetation(layout: ResortLayout, lowPower: boolean, extraA
     },
   ];
   const treeMatrices: THREE.Matrix4[][] = [[], [], []];
+  const treeSpots: Array<Array<{ x: number; z: number; matrix: THREE.Matrix4 }>> = [[], [], []];
   const treeTarget = lowPower ? 520 : 820;
   let placedTrees = 0;
   let tries = 0;
@@ -334,12 +340,15 @@ export function createVegetation(layout: ResortLayout, lowPower: boolean, extraA
     dummy.rotation.set(0, rot, 0);
     dummy.scale.set(sxz, sc * (0.94 + rng() * 0.12), sxz);
     dummy.updateMatrix();
-    treeMatrices[variant].push(dummy.matrix.clone());
+    const treeMatrix = dummy.matrix.clone();
+    treeMatrices[variant].push(treeMatrix);
+    treeSpots[variant].push({ x, z, matrix: treeMatrix });
     colliders.push({ x, z, r: 0.42 * sc + 0.12, kind: 'tree' });
     placedTrees++;
   }
 
-  const treeGeometries = treeSpecs.map(createFirGeometry);
+  const treeGeometries = treeSpecs.map((s) => createFirGeometry(s, false));
+  const treeGeometriesLite = treeSpecs.map((s) => createFirGeometry(s, true));
   const treeMaterial = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.86,
@@ -349,17 +358,35 @@ export function createVegetation(layout: ResortLayout, lowPower: boolean, extraA
     envMapIntensity: 0.35,
   });
 
+  const nearTrees: THREE.InstancedMesh[] = [];
+  const farTrees: THREE.InstancedMesh[] = [];
   for (let v = 0; v < treeSpecs.length; v++) {
     const matrices = treeMatrices[v];
-    const mesh = new THREE.InstancedMesh(treeGeometries[v], treeMaterial, Math.max(1, matrices.length));
-    mesh.name = `sapins-${v}`;
-    for (let i = 0; i < matrices.length; i++) mesh.setMatrixAt(i, matrices[i]);
-    mesh.count = matrices.length;
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    group.add(mesh);
+    const capacity = Math.max(1, matrices.length);
+    // État initial : tous les arbres en haute qualité (updateLod affine ensuite).
+    const near = new THREE.InstancedMesh(treeGeometries[v], treeMaterial, capacity);
+    near.name = `sapins-${v}-proches`;
+    near.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < matrices.length; i++) near.setMatrixAt(i, matrices[i]);
+    near.count = matrices.length;
+    near.instanceMatrix.needsUpdate = true;
+    near.castShadow = true;
+    near.receiveShadow = true;
+    near.frustumCulled = true;
+    near.computeBoundingSphere();
+    group.add(near);
+    nearTrees.push(near);
+
+    const far = new THREE.InstancedMesh(treeGeometriesLite[v], treeMaterial, capacity);
+    far.name = `sapins-${v}-loin`;
+    far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    far.count = 0;
+    far.castShadow = false;
+    far.receiveShadow = true;
+    far.frustumCulled = true;
+    far.visible = false;
+    group.add(far);
+    farTrees.push(far);
   }
 
   // ── Rochers ───────────────────────────────────────────────────────────────
@@ -377,6 +404,7 @@ export function createVegetation(layout: ResortLayout, lowPower: boolean, extraA
     envMapIntensity: 0.28,
   });
   const rockMatrices: THREE.Matrix4[][] = [[], [], []];
+  const rockSpots: Array<Array<{ x: number; z: number; matrix: THREE.Matrix4 }>> = [[], [], []];
   const rockTarget = lowPower ? 92 : 152;
   let placedRocks = 0;
   tries = 0;
@@ -412,23 +440,85 @@ export function createVegetation(layout: ResortLayout, lowPower: boolean, extraA
     dummy.rotation.set((rng() - 0.5) * 0.35, rng() * Math.PI * 2, (rng() - 0.5) * 0.3);
     dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
-    rockMatrices[variant].push(dummy.matrix.clone());
+    const rockMatrix = dummy.matrix.clone();
+    rockMatrices[variant].push(rockMatrix);
+    rockSpots[variant].push({ x, z, matrix: rockMatrix });
     colliders.push({ x, z, r: 0.78 * Math.max(sx, sz), kind: 'rock' });
     placedRocks++;
   }
 
+  const rockMeshes: THREE.InstancedMesh[] = [];
   for (let v = 0; v < rockSpecs.length; v++) {
     const matrices = rockMatrices[v];
     const mesh = new THREE.InstancedMesh(rockGeometries[v], rockMaterial, Math.max(1, matrices.length));
     mesh.name = `rochers-${v}`;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < matrices.length; i++) mesh.setMatrixAt(i, matrices[i]);
     mesh.count = matrices.length;
     mesh.instanceMatrix.needsUpdate = true;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
+    mesh.frustumCulled = true;
+    mesh.computeBoundingSphere();
     group.add(mesh);
+    rockMeshes.push(mesh);
   }
 
-  return { group, colliders, treeCount: placedTrees, rockCount: placedRocks };
+  // ── Niveaux de détail (distance caméra) ────────────────────────────────────
+  const nearDist = lowPower ? 75 : 110;
+  const nearDist2 = nearDist * nearDist;
+  const treeMax = lowPower ? 300 : 430;
+  const treeMax2 = treeMax * treeMax;
+  const rockMax = lowPower ? 260 : 360;
+  const rockMax2 = rockMax * rockMax;
+  const lastLodPos = new THREE.Vector3(Number.POSITIVE_INFINITY, 0, 0);
+
+  const updateLod = (cameraPos: THREE.Vector3, force = false): void => {
+    if (!force && cameraPos.distanceToSquared(lastLodPos) < 100) return;
+    lastLodPos.copy(cameraPos);
+    // Arbres : proches en haute qualité, lointains en géométrie allégée, très loin masqués.
+    for (let v = 0; v < treeSpots.length; v++) {
+      const spots = treeSpots[v];
+      const near = nearTrees[v];
+      const far = farTrees[v];
+      let nNear = 0;
+      let nFar = 0;
+      for (let i = 0; i < spots.length; i++) {
+        const s = spots[i];
+        const dx = s.x - cameraPos.x;
+        const dz = s.z - cameraPos.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 <= nearDist2) near.setMatrixAt(nNear++, s.matrix);
+        else if (d2 <= treeMax2) far.setMatrixAt(nFar++, s.matrix);
+      }
+      near.count = nNear;
+      far.count = nFar;
+      near.instanceMatrix.needsUpdate = true;
+      far.instanceMatrix.needsUpdate = true;
+      near.visible = nNear > 0;
+      far.visible = nFar > 0;
+      near.castShadow = true;
+      far.castShadow = false;
+      if (nNear > 0) near.computeBoundingSphere();
+      if (nFar > 0) far.computeBoundingSphere();
+    }
+    // Rochers : masqués au-delà de la distance de visibilité.
+    for (let v = 0; v < rockSpots.length; v++) {
+      const spots = rockSpots[v];
+      const mesh = rockMeshes[v];
+      let count = 0;
+      for (let i = 0; i < spots.length; i++) {
+        const s = spots[i];
+        const dx = s.x - cameraPos.x;
+        const dz = s.z - cameraPos.z;
+        if (dx * dx + dz * dz <= rockMax2) mesh.setMatrixAt(count++, s.matrix);
+      }
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.visible = count > 0;
+      if (count > 0) mesh.computeBoundingSphere();
+    }
+  };
+
+  return { group, colliders, treeCount: placedTrees, rockCount: placedRocks, updateLod };
 }

@@ -5,6 +5,7 @@ import { WORLD, clamp, heightAt, lerp, smoothstep, trailBaseY, trailCenterX, tra
 import type { Collider } from '../game/colliders';
 import type { ResortLayout, XZ } from '../game/layout';
 import { makeCanvasTexture, roundRectPath } from './textures';
+import { mergeRigidGroup } from './optimize';
 
 const FONT_DISPLAY = '"Barlow Condensed", "Arial Narrow", sans-serif';
 const FONT_UI = '"Manrope", "Segoe UI", sans-serif';
@@ -28,7 +29,6 @@ interface SmokePuff {
 }
 
 interface CabinRig {
-  group: THREE.Group;
   curve: THREE.CatmullRomCurve3;
   offset: number;
   direction: 1 | -1;
@@ -425,7 +425,7 @@ function createTrailMarkers(): { group: THREE.Group; colliders: Collider[] } {
   poleGeo.translate(0, 1.12, 0);
   const poleMat = new THREE.MeshStandardMaterial({ color: '#ff6b2c', roughness: 0.52, metalness: 0.06 });
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, positions.length);
-  poles.castShadow = true;
+  poles.castShadow = false;
   poles.frustumCulled = false;
 
   // Plaques bleues (instanciées, texte partagé).
@@ -489,6 +489,25 @@ function createTrailMarkers(): { group: THREE.Group; colliders: Collider[] } {
   return { group, colliders };
 }
 
+const signBoardMaterials = new WeakMap<THREE.Texture, THREE.MeshStandardMaterial>();
+
+function signBoardMaterial(tex: THREE.Texture): THREE.MeshStandardMaterial {
+  let mat = signBoardMaterials.get(tex);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({
+      map: tex,
+      transparent: true,
+      alphaTest: 0.35,
+      roughness: 0.6,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      envMapIntensity: 0.35,
+    });
+    signBoardMaterials.set(tex, mat);
+  }
+  return mat;
+}
+
 function createSignpost(pos: XZ, rotationY: number, trailTex: THREE.Texture, massifTex: THREE.Texture, colliders: Collider[]): THREE.Group {
   const group = new THREE.Group();
   const ground = heightAt(pos.x, pos.z);
@@ -510,16 +529,7 @@ function createSignpost(pos: XZ, rotationY: number, trailTex: THREE.Texture, mas
 
   const boardGeo = new THREE.PlaneGeometry(2.9, 0.55);
   const makeBoard = (tex: THREE.Texture, y: number, z: number, tilt: number): THREE.Mesh => {
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      transparent: true,
-      alphaTest: 0.35,
-      roughness: 0.6,
-      metalness: 0,
-      side: THREE.DoubleSide,
-      envMapIntensity: 0.35,
-    });
-    const mesh = new THREE.Mesh(boardGeo, mat);
+    const mesh = new THREE.Mesh(boardGeo, signBoardMaterial(tex));
     mesh.position.set(0, y, z);
     mesh.rotation.y = tilt;
     mesh.castShadow = false;
@@ -755,6 +765,7 @@ function createChalet(pos: XZ, signTex: THREE.Texture, colliders: Collider[]): C
     });
     const mesh = new THREE.Mesh(puffGeo, material);
     mesh.frustumCulled = false;
+    mesh.userData.noMerge = true; // opacité et position animées individuellement
     puffs.push({ mesh, origin: origin.clone(), material });
   }
 
@@ -801,7 +812,8 @@ function createFlag(
   });
   const flag = new THREE.Mesh(geo, mat);
   flag.position.set(0.05, 3.22, 0);
-  flag.castShadow = true;
+  flag.userData.noMerge = true; // géométrie déformée par la houle dans update()
+  flag.castShadow = false;
   group.add(flag);
 
   colliders.push({ x, z, r: 0.35, kind: 'structure' });
@@ -893,6 +905,8 @@ function createStation(pos: XZ, signTex: THREE.Texture, colliders: Collider[]): 
 interface LiftResult {
   group: THREE.Group;
   cabins: CabinRig[];
+  /** Cabines instanciées (1 maillage pour la caisse, 1 pour le vitrage). */
+  cabinMeshes: THREE.InstancedMesh[];
 }
 
 function createLift(
@@ -1010,9 +1024,9 @@ function createLift(
     group.add(tube);
   }
 
-  // Cabines.
+  // Cabines : un seul gabarit fusionné, dessiné en InstancedMesh (2 appels pour toutes les cabines).
   const cabins: CabinRig[] = [];
-  const makeCabin = (): THREE.Group => {
+  const makeCabinParts = (): THREE.Group => {
     const g = new THREE.Group();
     const grip = rounded(0.36, 0.22, 0.52, 0.06, mats.steelDark, 1);
     grip.position.y = -0.03;
@@ -1043,24 +1057,45 @@ function createLift(
       light.position.set(0, -2.72, z);
       g.add(light);
     }
+    // Gabarit rigide : 1 maillage cuit + 1 vitrage.
+    mergeRigidGroup(g, { name: 'cabine', coarse: true, keepColors: new Set<THREE.Material>([mats.glass]), castShadow: true, receiveShadow: false });
+    g.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && mesh.material === mats.glass) mesh.castShadow = false;
+    });
     return g;
   };
 
   const perSide = lowPower ? 3 : 4;
+  const totalCabins = perSide * 2;
   const speed = 1 / 105;
   const liftYaw = Math.atan2(dirX, dirZ);
+  const proto = makeCabinParts();
+  const cabinMeshes: THREE.InstancedMesh[] = [];
+  const hiddenMatrix = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
+  for (const child of proto.children) {
+    const src = child as THREE.Mesh;
+    if (!src.isMesh) continue;
+    const inst = new THREE.InstancedMesh(src.geometry, src.material, totalCabins);
+    inst.name = 'cabine';
+    inst.castShadow = src.castShadow;
+    inst.receiveShadow = src.receiveShadow;
+    inst.frustumCulled = false;
+    for (let i = 0; i < totalCabins; i++) inst.setMatrixAt(i, hiddenMatrix);
+    inst.instanceMatrix.needsUpdate = true;
+    cabinMeshes.push(inst);
+    group.add(inst);
+  }
   for (let side = 0; side < 2; side++) {
     const curve = side === 0 ? curveA : curveB;
     const direction: 1 | -1 = side === 0 ? 1 : -1;
     for (let i = 0; i < perSide; i++) {
-      const cab = makeCabin();
-      group.add(cab);
       const offset = (i + (side === 0 ? 0.25 : 0.72)) / perSide;
-      cabins.push({ group: cab, curve, offset: offset % 1, direction, speed, yaw: liftYaw });
+      cabins.push({ curve, offset: offset % 1, direction, speed, yaw: liftYaw });
     }
   }
 
-  return { group, cabins };
+  return { group, cabins, cabinMeshes };
 }
 
 // ── Assemblage du domaine ───────────────────────────────────────────────────
@@ -1123,6 +1158,7 @@ export function createResort(layout: ResortLayout, lowPower: boolean): ResortRes
   const lift = createLift(layout.stationTop, layout.stationBottom, topStation.anchor, bottomStation.anchor, lowPower, colliders);
   group.add(lift.group);
 
+  const cabDummy = new THREE.Object3D();
   const update = (time: number): void => {
     // Drapeaux : houle régulière le long du tissu.
     for (const wave of waves) {
@@ -1155,21 +1191,36 @@ export function createResort(layout: ResortLayout, lowPower: boolean): ResortRes
       p.material.opacity = smoothstep(0, 0.14, phase) * Math.pow(1 - phase, 1.35) * 0.32;
     }
 
-    // Cabines du téléphérique.
-    for (const cab of lift.cabins) {
+    // Cabines du téléphérique (instanciées : matrices mises à jour sur les 2 maillages).
+    for (let i = 0; i < lift.cabins.length; i++) {
+      const cab = lift.cabins[i];
       let t = (cab.offset + time * cab.speed * cab.direction) % 1;
       if (t < 0) t += 1;
       const fade = smoothstep(0.0, 0.018, t) * (1 - smoothstep(0.982, 1.0, t));
       const visible = fade > 0.03;
-      cab.group.visible = visible;
-      if (!visible) continue;
-      const p = cab.curve.getPointAt(t);
-      cab.group.position.copy(p);
-      const sc = 0.5 + 0.5 * fade;
-      cab.group.scale.setScalar(sc);
-      cab.group.rotation.y = cab.yaw;
+      if (visible) {
+        const p = cab.curve.getPointAt(t);
+        const sc = 0.5 + 0.5 * fade;
+        cabDummy.position.copy(p);
+        cabDummy.scale.setScalar(sc);
+        cabDummy.rotation.set(0, cab.yaw, 0);
+      } else {
+        cabDummy.position.set(0, -9999, 0);
+        cabDummy.scale.setScalar(0.0001);
+        cabDummy.rotation.set(0, 0, 0);
+      }
+      cabDummy.updateMatrix();
+      for (const mesh of lift.cabinMeshes) mesh.setMatrixAt(i, cabDummy.matrix);
     }
+    for (const mesh of lift.cabinMeshes) mesh.instanceMatrix.needsUpdate = true;
   };
+
+  // Fusion de tout le statique (gares, pylônes, refuge, portiques, panneaux) :
+  // drapeaux, cabines, puffs et balises instanciées restent séparés.
+  mergeRigidGroup(group, {
+    name: 'domaine-valmont',
+    keepColors: new Set<THREE.Material>([mats.glass]),
+  });
 
   return { group, colliders, update };
 }

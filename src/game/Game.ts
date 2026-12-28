@@ -91,7 +91,7 @@ import { AudioEngine } from '../audio/audio';
 import { CameraRig } from '../render/camera';
 import { SkyDome } from '../render/sky';
 import { createPlayableTerrain, createDistantRanges, type TerrainRender } from '../render/terrainMesh';
-import { createVegetation } from '../render/vegetation';
+import { createVegetation, type VegetationResult } from '../render/vegetation';
 import { createResort } from '../render/resort';
 import { createDomainScene, type DomainScene } from '../render/domainScene';
 import { WeatherFx } from '../render/weatherFx';
@@ -100,6 +100,7 @@ import { createSportZones, type SportZonesRender } from '../render/sportZones';
 import { PowderSystem } from '../render/powder';
 import { createEnvironmentMap, createSnowBumpTexture } from '../render/textures';
 import { createPostFX, type PostFX } from '../render/postfx';
+import { PerfPanel } from '../ui/perfPanel';
 
 const FIXED_STEP = 1 / 120;
 const SOUND_KEY = 'alpine.valmont.sound';
@@ -168,7 +169,16 @@ export class Game {
   private weatherFx!: WeatherFx;
   private mapView!: MapView;
   private specialZones!: SportZonesRender;
+  private vegetation!: VegetationResult;
   private resortUpdate: (time: number) => void = () => {};
+  private perfPanel: PerfPanel | null = null;
+  private dbgFrames = 0;
+  private dbgTime = 0;
+  private dbgFps = 0;
+  private dbgMs = 0;
+  private lastPerfUpdate = 0;
+  /** Durées réelles de construction au démarrage (ms depuis le lancement d'init). */
+  readonly bootTimings: Record<string, number> = {};
 
   private lowPower = false;
   private tier: QualityTier = 'high';
@@ -213,6 +223,10 @@ export class Game {
 
   async init(): Promise<void> {
     const loader = (value: number, text: string): void => this.ui.setLoader(value, text);
+    const bootStart = performance.now();
+    const mark = (name: string): void => {
+      this.bootTimings[name] = Math.round(performance.now() - bootStart);
+    };
 
     loader(0.05, 'Chargement des polices…');
     await Promise.race([document.fonts.ready, delay(420)]);
@@ -222,6 +236,7 @@ export class Game {
     this.resolveQuality();
     loader(0.13, 'Allumage de la lumière…');
     this.setupRenderer();
+    mark('moteur');
     await nextFrame();
 
     loader(0.24, 'Sculpture du relief…');
@@ -229,6 +244,7 @@ export class Game {
     this.terrain = createPlayableTerrain(this.bumpTexture, this.lowPower);
     this.scene.add(this.terrain.mesh);
     this.scene.add(createDistantRanges());
+    mark('relief');
     await nextFrame();
 
     loader(0.42, 'Tracé des 260 pistes…');
@@ -236,9 +252,10 @@ export class Game {
     const clearance = makeTrailClearance(this.domain, 4.6);
     loader(0.5, 'Plantation des sapins…');
     // Aucun arbre ni rocher dans l'emprise des zones sport (snowpark, lac, paroi…).
-    const vegetation = createVegetation(this.layout, this.lowPower, (x, z) => clearance(x, z) || this.isSportFootprint(x, z));
-    this.scene.add(vegetation.group);
-    this.colliders.addAll(vegetation.colliders);
+    this.vegetation = createVegetation(this.layout, this.lowPower, (x, z) => clearance(x, z) || this.isSportFootprint(x, z));
+    this.scene.add(this.vegetation.group);
+    this.colliders.addAll(this.vegetation.colliders);
+    mark('vegetation');
     await nextFrame();
 
     loader(0.66, 'Construction du domaine…');
@@ -246,6 +263,7 @@ export class Game {
     this.scene.add(resort.group);
     this.colliders.addAll(resort.colliders);
     this.resortUpdate = resort.update;
+    mark('domaine-valmont');
     await nextFrame();
 
     loader(0.76, 'Villages, remontées et balisage…');
@@ -254,14 +272,24 @@ export class Game {
     this.colliders.addAll(this.domainScene.colliders);
     this.specialZones = createSportZones(this.lowPower);
     this.scene.add(this.specialZones.group);
+    // Sur téléphone, seuls le skieur et les arbres projettent une ombre : les
+    // bâtiments et remontées gardent leur modelé (soleil + hémisphérique) sans
+    // ajouter une trentaine d'appels de dessin à la passe d'ombre.
+    if (this.tier !== 'low' && Math.min(window.innerWidth, window.innerHeight) < 600) {
+      for (const root of [resort.group, this.domainScene.group, this.specialZones.group]) {
+        root.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = false; });
+      }
+    }
     this.weatherFx = new WeatherFx(this.lowPower);
     this.scene.add(this.weatherFx.points);
+    mark('domaine');
     await nextFrame();
 
     loader(0.85, 'Habillage du skieur…');
     this.rig = new SkierRig();
     this.scene.add(this.rig.root);
     this.scene.add(this.powder.points);
+    mark('skieur');
 
     this.currentTrail = this.domain.trailById[COMBE_ID];
     this.disciplineId = this.progress.data.lastDiscipline;
@@ -273,6 +301,7 @@ export class Game {
     this.physics.setFinishEnabled(true);
     this.rig.setEquipment(DISCIPLINES[this.disciplineId].equipment, this.progress.cosmeticState());
     this.domainScene.setCurrentTrail(this.currentTrail);
+    mark('habillage');
 
     this.ui.setSoundEnabled(this.soundOn);
     this.audio.setEnabled(this.soundOn);
@@ -302,6 +331,9 @@ export class Game {
 
     window.addEventListener('resize', this.onResize);
     document.addEventListener('visibilitychange', this.onVisibility);
+    window.addEventListener('keydown', this.onKeyDown);
+    this.perfPanel = new PerfPanel(false);
+    this.lastPerfUpdate = performance.now();
 
     // Première image (menu) avant de retirer le voile de chargement.
     this.updateEnvironment(0.016);
@@ -309,16 +341,22 @@ export class Game {
     this.resortUpdate(0);
     this.domainScene.update(0, this.skyState.night);
     this.cameraRig.update(0.016, this.state);
-    this.sky.update(this.cameraRig.camera.position, 0);
-    this.terrain.update(0);
+    const camPos = this.cameraRig.camera.position;
+    this.specialZones.update(0, camPos);
+    this.sky.update(camPos, 0);
+    this.terrain.update(0, camPos);
+    this.vegetation.updateLod(camPos, true);
     this.updateSun();
-    this.weatherFx.update(0.016, this.cameraRig.camera.position);
+    this.weatherFx.update(0.016, camPos);
     this.ui.setMenuConditions(this.skyState.short, this.skyState.tempC, this.clock.minutes);
+    this.renderer.info.reset();
     this.postfx.render(0.016);
+    mark('premiereImage');
 
     loader(1, 'Bienvenue à Valmont');
     await nextFrame();
     this.ui.setState('menu');
+    mark('menu');
     this.lastFrame = performance.now();
     requestAnimationFrame(this.loop);
   }
@@ -361,10 +399,10 @@ export class Game {
     if (!this.scene || !this.terrain || !this.bumpTexture) return;
     const next = createPlayableTerrain(this.bumpTexture, this.lowPower);
     this.scene.remove(this.terrain.mesh);
-    this.terrain.mesh.geometry.dispose();
-    (this.terrain.mesh.material as THREE.Material).dispose();
+    this.terrain.dispose();
     this.terrain = next;
     this.scene.add(next.mesh);
+    this.terrain.update(0, this.cameraRig.camera.position);
   }
 
   private applyQualityTier(): void {
@@ -400,6 +438,7 @@ export class Game {
       }
     }
     if (wasLow !== low && this.terrain) this.rebuildTerrain();
+    this.vegetation?.updateLod(this.cameraRig.camera.position, true);
     this.lastFrame = performance.now();
   }
 
@@ -423,8 +462,10 @@ export class Game {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.98;
-    renderer.shadowMap.enabled = true;
+    // Un seul soleil (ombres désactivées en qualité basse) ; pas de lumières ponctuelles.
+    renderer.shadowMap.enabled = this.tier !== 'low';
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.info.autoReset = false;
     renderer.setClearColor(0x0c1c2e, 1);
     const dpr = this.currentDpr();
     renderer.setPixelRatio(dpr);
@@ -444,10 +485,10 @@ export class Game {
     this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight('#ffeed6', 2.75);
-    this.sun.castShadow = true;
-    const shadowSize = this.tier === 'high' ? 2048 : 1024;
+    this.sun.castShadow = this.tier !== 'low';
+    const shadowSize = this.tier === 'high' ? 1536 : 1024;
     this.sun.shadow.mapSize.set(shadowSize, shadowSize);
-    const ext = this.lowPower ? 66 : 92;
+    const ext = this.tier === 'low' ? 62 : this.tier === 'medium' ? 74 : 86;
     this.sun.shadow.camera.left = -ext;
     this.sun.shadow.camera.right = ext;
     this.sun.shadow.camera.top = ext;
@@ -527,6 +568,7 @@ export class Game {
 
     const stateUi = this.ui.getState();
     if (stateUi === 'paused') {
+      this.renderer.info.reset();
       this.postfx.render(0);
       return;
     }
@@ -547,16 +589,19 @@ export class Game {
       this.syncAudioScene();
     }
 
+    const camPos = this.cameraRig.camera.position;
     this.resortUpdate(this.worldTime);
     this.domainScene.update(this.worldTime, this.skyState.night);
-    this.specialZones.update(this.worldTime);
-    this.sky.update(this.cameraRig.camera.position, this.worldTime);
-    this.terrain.update(this.worldTime);
+    this.specialZones.update(this.worldTime, camPos);
+    this.sky.update(camPos, this.worldTime);
+    this.terrain.update(this.worldTime, camPos);
+    this.vegetation.updateLod(camPos);
     this.updateSun();
     this.powder.setProjectionScale(this.renderer.domElement.height, this.cameraRig.camera.projectionMatrix.elements[5]);
     this.ui.setMenuConditions(this.skyState.short, this.skyState.tempC, this.clock.minutes);
     this.renderer.info.reset();
     this.postfx.render(dt);
+    this.updatePerfPanel(rawDt);
 
     // Résolution adaptative en jeu : vise ~60 i/s sur PC modeste sans dégrader les menus.
     if (stateUi === 'playing' && !document.hidden && rawDt > 0 && rawDt < 1) {
@@ -2506,10 +2551,49 @@ export class Game {
     if (document.hidden && this.ui.getState() === 'playing' && !this.mapOpen) this.pauseGame();
   };
 
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'F3') {
+      e.preventDefault();
+      this.perfPanel?.toggle();
+    }
+  };
+
+  /** Statistiques du panneau F3 : images/s, temps d'image, appels, triangles, mémoires. */
+  private updatePerfPanel(rawDt: number): void {
+    if (!this.perfPanel) return;
+    if (rawDt > 0 && rawDt < 3) {
+      this.dbgFrames += 1;
+      this.dbgTime += rawDt;
+    }
+    const now = performance.now();
+    if (now - this.lastPerfUpdate < 400) return;
+    if (this.dbgFrames > 0 && this.dbgTime > 0) {
+      this.dbgFps = this.dbgFrames / this.dbgTime;
+      this.dbgMs = (this.dbgTime / this.dbgFrames) * 1000;
+    }
+    this.dbgFrames = 0;
+    this.dbgTime = 0;
+    this.lastPerfUpdate = now;
+    const info = this.renderer.info;
+    this.perfPanel.update({
+      fps: this.dbgFps,
+      ms: this.dbgMs,
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      width: this.renderer.domElement.width,
+      height: this.renderer.domElement.height,
+      tier: this.tier,
+      builtZones: this.specialZones?.builtCount() ?? 0,
+    });
+  }
+
   dispose(): void {
     this.disposed = true;
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('visibilitychange', this.onVisibility);
+    window.removeEventListener('keydown', this.onKeyDown);
     this.renderer?.dispose();
   }
 }

@@ -1,5 +1,6 @@
 /** Relief jouable (piste damée + hors-piste sculpté) et chaînes de montagnes lointaines. */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LAKE, snowparkBlendAt, snowparkHeightAt } from '../game/activities';
 import {
   WORLD,
@@ -13,9 +14,10 @@ import {
 } from '../game/terrain';
 
 export interface TerrainRender {
-  mesh: THREE.Mesh;
+  mesh: THREE.Group;
   material: THREE.MeshStandardMaterial;
-  update(time: number): void;
+  update(time: number, cameraPos?: THREE.Vector3): void;
+  dispose(): void;
 }
 
 /** Hauteur du relief rendu : le bassin du lac est creusé sous la glace (la physique du lac utilise iceHeightAt). */
@@ -35,44 +37,100 @@ function renderHeightAt(x: number, z: number): number {
  * position monde : la piste reste ainsi lisible quelle que soit la résolution.
  */
 export function createPlayableTerrain(bumpTexture: THREE.DataTexture, lowPower: boolean): TerrainRender {
-  const width = WORLD.maxX - WORLD.minX;
-  const depth = WORLD.maxZ - WORLD.minZ;
-  const centerZ = (WORLD.maxZ + WORLD.minZ) / 2;
   const segX = lowPower ? 148 : 208;
   const segZ = lowPower ? 208 : 296;
+  const GRID = 2;
 
-  const geometry = new THREE.PlaneGeometry(width, depth, segX, segZ);
-  geometry.rotateX(-Math.PI / 2);
-  const pos = geometry.attributes.position as THREE.BufferAttribute;
-  const uv = geometry.attributes.uv as THREE.BufferAttribute;
-  const count = pos.count;
+  // Construit un morceau de relief (positions monde, UV en mètres / 9, roche par sommet).
+  const buildChunk = (x0: number, x1: number, z0: number, z1: number, nx: number, nz: number): THREE.BufferGeometry => {
+    const cols = nx + 1;
+    const rows = nz + 1;
+    const count = cols * rows;
+    const positions = new Float32Array(count * 3);
+    const uvs = new Float32Array(count * 2);
+    const indices = new Uint32Array(nx * nz * 6);
+    let p = 0;
+    for (let iz = 0; iz < rows; iz++) {
+      const z = z0 + ((z1 - z0) * iz) / nz;
+      for (let ix = 0; ix < cols; ix++) {
+        const x = x0 + ((x1 - x0) * ix) / nx;
+        const i = iz * cols + ix;
+        positions[i * 3] = x;
+        positions[i * 3 + 1] = renderHeightAt(x, z);
+        positions[i * 3 + 2] = z;
+        uvs[i * 2] = x / 9;
+        uvs[i * 2 + 1] = z / 9;
+      }
+    }
+    for (let iz = 0; iz < nz; iz++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const a = iz * cols + ix;
+        const b = a + 1;
+        const c = a + cols;
+        const d = c + 1;
+        // Triangles orientés vers le haut (+Y).
+        indices[p++] = a;
+        indices[p++] = c;
+        indices[p++] = b;
+        indices[p++] = b;
+        indices[p++] = c;
+        indices[p++] = d;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.computeVertexNormals();
+    const normals = geo.attributes.normal as THREE.BufferAttribute;
+    const posAttr = geo.attributes.position as THREE.BufferAttribute;
+    const rockAttr = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const x = posAttr.getX(i);
+      const z = posAttr.getZ(i);
+      const ny = normals.getY(i);
+      const n = fbm(x * 0.021 + 5.3, z * 0.021 - 2.1, 2, 71);
+      const low = 0.69 + n * 0.055;
+      rockAttr[i] = 1 - smoothstep(low, low + 0.11, ny);
+    }
+    geo.setAttribute('aRock', new THREE.BufferAttribute(rockAttr, 1));
+    geo.computeBoundingSphere();
+    geo.computeBoundingBox();
+    return geo;
+  };
 
-  for (let i = 0; i < count; i++) {
-    const x = pos.getX(i) + (WORLD.minX + WORLD.maxX) / 2;
-    const z = pos.getZ(i) + centerZ;
-    pos.setX(i, x);
-    pos.setZ(i, z);
-    pos.setY(i, renderHeightAt(x, z));
-    // UV en mètres / 9 : la texture de relief se répète tous les 9 mètres.
-    uv.setXY(i, x / 9, z / 9);
+  // Grille 2×2 : chaque morceau possède un maillage haute et un maillage basse résolution.
+  const cellsXHigh = Math.max(1, Math.round(segX / GRID));
+  const cellsZHigh = Math.max(1, Math.round(segZ / GRID));
+  const cellsXLow = Math.max(1, Math.round(cellsXHigh / 3));
+  const cellsZLow = Math.max(1, Math.round(cellsZHigh / 3));
+  interface TerrainChunk {
+    x0: number;
+    x1: number;
+    z0: number;
+    z1: number;
+    highGeo: THREE.BufferGeometry;
+    lowGeo: THREE.BufferGeometry;
+    high: THREE.Mesh;
+    low: THREE.Mesh;
   }
-  pos.needsUpdate = true;
-  uv.needsUpdate = true;
-  geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
-
-  const normals = geometry.attributes.normal as THREE.BufferAttribute;
-  const rockAttr = new Float32Array(count);
-  for (let i = 0; i < count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const ny = normals.getY(i);
-    const n = fbm(x * 0.021 + 5.3, z * 0.021 - 2.1, 2, 71);
-    const low = 0.69 + n * 0.055;
-    const rock = 1 - smoothstep(low, low + 0.11, ny);
-    rockAttr[i] = rock;
+  const chunkParts: Array<{ x0: number; x1: number; z0: number; z1: number; highGeo: THREE.BufferGeometry; lowGeo: THREE.BufferGeometry }> = [];
+  for (let cz = 0; cz < GRID; cz++) {
+    for (let cx = 0; cx < GRID; cx++) {
+      const x0 = lerp(WORLD.minX, WORLD.maxX, cx / GRID);
+      const x1 = lerp(WORLD.minX, WORLD.maxX, (cx + 1) / GRID);
+      const z0 = lerp(WORLD.minZ, WORLD.maxZ, cz / GRID);
+      const z1 = lerp(WORLD.minZ, WORLD.maxZ, (cz + 1) / GRID);
+      chunkParts.push({
+        x0,
+        x1,
+        z0,
+        z1,
+        highGeo: buildChunk(x0, x1, z0, z1, cellsXHigh, cellsZHigh),
+        lowGeo: buildChunk(x0, x1, z0, z1, cellsXLow, cellsZLow),
+      });
+    }
   }
-  geometry.setAttribute('aRock', new THREE.BufferAttribute(rockAttr, 1));
 
   const uTime = { value: 0 };
   const material = new THREE.MeshStandardMaterial({
@@ -216,19 +274,62 @@ export function createPlayableTerrain(bumpTexture: THREE.DataTexture, lowPower: 
       );
   };
 
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = 'terrain-jouable';
-  mesh.receiveShadow = true;
-  mesh.castShadow = false;
-  mesh.matrixAutoUpdate = false;
-  mesh.updateMatrix();
+  const group = new THREE.Group();
+  group.name = 'terrain-jouable';
+  const chunks: TerrainChunk[] = [];
+  const makeMesh = (geo: THREE.BufferGeometry, name: string): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.name = name;
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    mesh.frustumCulled = true;
+    group.add(mesh);
+    return mesh;
+  };
+  for (let i = 0; i < chunkParts.length; i++) {
+    const part = chunkParts[i];
+    const high = makeMesh(part.highGeo, `terrain-${i}-high`);
+    const low = makeMesh(part.lowGeo, `terrain-${i}-low`);
+    // Première image valide : tous les morceaux en haute résolution tant que
+    // updateLod n'a pas choisi (l'appelant fournit normalement la caméra).
+    low.visible = false;
+    chunks.push({ ...part, high, low });
+  }
+
+  const highDist = lowPower ? 130 : 170;
+  const lastLodPos = new THREE.Vector3();
+  let lodReady = false;
+  const update = (time: number, cameraPos?: THREE.Vector3): void => {
+    uTime.value = time;
+    if (!cameraPos) return;
+    if (lodReady && cameraPos.distanceToSquared(lastLodPos) < 64) return;
+    lodReady = true;
+    lastLodPos.copy(cameraPos);
+    for (const ch of chunks) {
+      // Distance à la boîte du morceau : 0 quand la caméra est dedans.
+      const dx = Math.max(ch.x0 - cameraPos.x, 0, cameraPos.x - ch.x1);
+      const dz = Math.max(ch.z0 - cameraPos.z, 0, cameraPos.z - ch.z1);
+      const useHigh = dx * dx + dz * dz < highDist * highDist;
+      ch.high.visible = useHigh;
+      ch.low.visible = !useHigh;
+    }
+  };
+
+  const dispose = (): void => {
+    for (const ch of chunks) {
+      ch.highGeo.dispose();
+      ch.lowGeo.dispose();
+    }
+    material.dispose();
+  };
 
   return {
-    mesh,
+    mesh: group,
     material,
-    update(time: number) {
-      uTime.value = time;
-    },
+    update,
+    dispose,
   };
 }
 
@@ -426,7 +527,34 @@ function buildRange(spec: RangeSpec): THREE.Mesh {
 export function createDistantRanges(): THREE.Group {
   const group = new THREE.Group();
   group.name = 'chaines-lointaines';
-  for (const spec of RANGES) group.add(buildRange(spec));
+  const parts = RANGES.map(buildRange);
+  const merged = mergeGeometries(
+    parts.map((p) => p.geometry),
+    false,
+  );
+  if (merged) {
+    merged.computeBoundingSphere();
+    const material = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.93,
+      metalness: 0,
+      envMapIntensity: 0.22,
+    });
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.name = 'chaines-lointaines';
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    for (const p of parts) {
+      p.geometry.dispose();
+      (p.material as THREE.Material).dispose();
+    }
+  } else {
+    for (const p of parts) group.add(p);
+  }
   return group;
 }
 

@@ -536,6 +536,20 @@
         </div>
       </div>
 
+      <!-- Panneau de diagnostic performance (F3 ou ?perf=1) -->
+      <aside id="perf-panel" class="perf-panel" hidden aria-label="Diagnostic performance">
+        <div class="perf-title">PERF <span>F3</span></div>
+        <dl>
+          <dt>Images/s</dt><dd id="perf-fps">—</dd>
+          <dt>Temps image</dt><dd id="perf-ms">—</dd>
+          <dt>Appels dessin</dt><dd id="perf-calls">—</dd>
+          <dt>Triangles</dt><dd id="perf-tris">—</dd>
+          <dt>Mém. géométrie</dt><dd id="perf-geo">—</dd>
+          <dt>Mém. textures</dt><dd id="perf-tex">—</dd>
+        </dl>
+        <div class="perf-res" id="perf-res">—</div>
+      </aside>
+
       <!-- Erreur fatale (WebGL indisponible) -->
       <div id="fatal" class="fatal" hidden>
         <div class="fatal-card glass-solid">

@@ -10,6 +10,7 @@ import type { SkierState } from '../game/physics';
 import type { EquipmentKind } from '../game/disciplines';
 import type { SpecialKind } from '../game/sports';
 import { makeCanvasTexture, roundRectPath } from './textures';
+import { mergeRigidGroup } from './optimize';
 
 export interface RigCosmetics {
   outfit: 'default' | 'gold' | 'night';
@@ -825,16 +826,66 @@ export class SkierRig {
       this.torso.add(g);
     }
 
-    // Ombres.
+    // ── Optimisation : fusion des parties rigides par matériau ───────────────
+    // Les matériaux recolorés à l'exécution (cosmétiques, équipement) sont gardés tels quels.
+    const keepColors = new Set<THREE.Material>([
+      matJacket,
+      matJacketDark,
+      matSki,
+      matSkiCream,
+      this.matBoard,
+      this.matSled,
+      this.matMembrane,
+      this.matCanopy,
+      this.matGearAccent,
+      this.matVehicle,
+      this.matBike,
+      this.matVinyl,
+    ]);
+    // Membranes : géométrie dynamique mise à jour à chaque image.
+    this.membraneL.userData.noMerge = true;
+    this.membraneR.userData.noMerge = true;
+    mergeRigidGroup(this.skiL, { keepColors, name: 'ski-g' });
+    mergeRigidGroup(this.skiR, { keepColors, name: 'ski-d' });
+    mergeRigidGroup(this.gloveL, { keepColors, name: 'gant-g' });
+    mergeRigidGroup(this.gloveR, { keepColors, name: 'gant-d' });
+    mergeRigidGroup(this.poleL, { keepColors, name: 'bat-g' });
+    mergeRigidGroup(this.poleR, { keepColors, name: 'bat-d' });
+    mergeRigidGroup(this.boardGroup, { keepColors, name: 'planche' });
+    mergeRigidGroup(this.sledGroup, { keepColors, name: 'luge' });
+    mergeRigidGroup(this.wingsuitGroup, { keepColors, name: 'wingsuit' });
+    mergeRigidGroup(this.snowmobileGroup, { keepColors, name: 'motoneige' });
+    mergeRigidGroup(this.bikeGroup, { keepColors, name: 'vtt' });
+    mergeRigidGroup(this.skatesGroup, { keepColors, name: 'patins' });
+    mergeRigidGroup(this.climbGroup, { keepColors, name: 'alpinisme' });
+    mergeRigidGroup(this.head, { keepColors, name: 'tete' });
+    // Torse : uniquement les maillages directs (la tête et le sac d'alpinisme sont des groupes à part).
+    mergeRigidGroup(this.torso, { keepColors, recursive: false, name: 'torse' });
+    // Voile : maillages par matériau (couleur cosmétique conservée) ; suspentes/sellette fusionnées à part.
+    mergeRigidGroup(this.canopy, { keepColors, name: 'voile' });
+    this.canopy.userData.noMerge = true;
+    mergeRigidGroup(this.paragliderGroup, { keepColors, name: 'parapente' });
+
+    // Ombres : seuls le torse, les skis, le bassin, les jambes et l'équipement projetent une ombre.
     this.root.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
-        obj.castShadow = true;
+        obj.castShadow = false;
         obj.receiveShadow = false;
       }
     });
-    this.poleL.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-    this.poleR.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-    // Les grandes surfaces (voile, membranes) ne projettent pas d'ombre pour rester légères.
+    // Torse : uniquement ses maillages directs (la tête et le sac d'alpinisme ne projettent pas d'ombre).
+    for (const child of this.torso.children) {
+      if ((child as THREE.Mesh).isMesh) (child as THREE.Mesh).castShadow = true;
+    }
+    this.skiL.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+    this.skiR.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+    this.pelvisMesh.castShadow = true;
+    for (const m of [this.thighL, this.thighR, this.shinL, this.shinR]) m.castShadow = true;
+    for (const grp of [this.boardGroup, this.sledGroup]) {
+      const main = grp.children.find((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh | undefined;
+      if (main) main.castShadow = true;
+    }
+    // Les grandes surfaces (voile, membranes), les bras, la tête et l'alpinisme restent sans ombre.
     this.paragliderGroup.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = false; });
     this.membraneL.castShadow = false;
     this.membraneR.castShadow = false;

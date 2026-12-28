@@ -4,6 +4,7 @@
  * damageuses, ruban de piste courante, panneau dynamique et balise GPS.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { heightAt, smoothstep } from '../game/terrain';
 import {
   DIFFICULTIES,
@@ -18,6 +19,7 @@ import {
   type Trail,
 } from '../game/domain';
 import type { Collider } from '../game/colliders';
+import { mergeRigidGroup } from './optimize';
 
 const FONT_DISPLAY = '"Barlow Condensed", "Arial Narrow", sans-serif';
 const FONT_UI = '"Manrope", "Segoe UI", sans-serif';
@@ -57,6 +59,7 @@ function makeInstanced(
   geometry: THREE.BufferGeometry,
   material: THREE.Material,
   items: Array<{ matrix: THREE.Matrix4; color?: THREE.ColorRepresentation }>,
+  cast = true,
 ): THREE.InstancedMesh | null {
   if (items.length === 0) return null;
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
@@ -73,7 +76,7 @@ function makeInstanced(
   }
   mesh.instanceMatrix.needsUpdate = true;
   if (hasColor && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  mesh.castShadow = true;
+  mesh.castShadow = cast;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   return mesh;
@@ -255,9 +258,9 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
   const addMesh = (mesh: THREE.InstancedMesh | null): void => {
     if (mesh) group.add(mesh);
   };
-  addMesh(makeInstanced(new THREE.BoxGeometry(0.14, 2.5, 0.14), mats.steelDark, postItems));
-  addMesh(makeInstanced(new THREE.BoxGeometry(1.0, 0.64, 0.09), mats.whiteInst, panelItems));
-  addMesh(makeInstanced(new THREE.BoxGeometry(2.7, 1.1, 0.07), mats.whiteInst, netItems));
+  addMesh(makeInstanced(new THREE.BoxGeometry(0.14, 2.5, 0.14), mats.steelDark, postItems, false));
+  addMesh(makeInstanced(new THREE.BoxGeometry(1.0, 0.64, 0.09), mats.whiteInst, panelItems, false));
+  addMesh(makeInstanced(new THREE.BoxGeometry(2.7, 1.1, 0.07), mats.whiteInst, netItems, false));
 
   // ── 2. Remontées : pylônes, câbles, gares, véhicules animés ────────────────
   const towerItems: Array<{ matrix: THREE.Matrix4 }> = [];
@@ -271,9 +274,7 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
     lift: Lift;
     body: THREE.InstancedMesh;
     glass: THREE.InstancedMesh | null;
-    hanger: THREE.InstancedMesh;
     count: number;
-    hangerH: number;
   }
   const carrierRigs: CarrierRig[] = [];
 
@@ -353,20 +354,20 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
     sign.rotation.y = yaw + Math.PI * 0.5;
     group.add(sign);
 
-    // Véhicules instanciés.
+    // Véhicules instanciés : caisse + suspente fusionnées dans un seul maillage instancié.
     const count = lowPower ? Math.max(2, Math.min(4, Math.ceil(lift.carrierCount / 2))) : lift.carrierCount;
     let bodyGeo: THREE.BufferGeometry;
-    let bodyOffsetY = 0;
     if (lift.type === 'gondola') bodyGeo = new THREE.BoxGeometry(1.72, 1.85, 1.45);
     else if (lift.type === 'cablecar') bodyGeo = new THREE.BoxGeometry(2.5, 2.6, 2.1);
     else if (lift.type === 'chairlift') bodyGeo = new THREE.BoxGeometry(1.8, 0.5, 0.6);
-    else {
-      bodyGeo = new THREE.CylinderGeometry(0.34, 0.3, 0.09, 10);
-      bodyOffsetY = 1.32;
-    }
+    else bodyGeo = new THREE.CylinderGeometry(0.34, 0.3, 0.09, 10);
+    const hangerGeo = new THREE.CylinderGeometry(0.055, 0.055, 1, 6);
+    hangerGeo.scale(1, aerial ? hh : 1.32, 1);
+    hangerGeo.translate(0, aerial ? hh * 0.5 : -0.62, 0);
+    const mergedBody = mergeGeometries([bodyGeo.toNonIndexed(), hangerGeo.toNonIndexed()], false) ?? bodyGeo;
     const bodyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.42, metalness: 0.16, envMapIntensity: 0.85 });
-    const body = new THREE.InstancedMesh(bodyGeo, bodyMat, count);
-    body.castShadow = true;
+    const body = new THREE.InstancedMesh(mergedBody, bodyMat, count);
+    body.castShadow = false;
     body.frustumCulled = false;
     color.set(lift.color);
     for (let i = 0; i < count; i++) body.setColorAt(i, color);
@@ -382,26 +383,14 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
       glass.frustumCulled = false;
       group.add(glass);
     }
-    const hangerGeo = new THREE.CylinderGeometry(0.055, 0.055, 1, 6);
-    const hanger = new THREE.InstancedMesh(hangerGeo, mats.steelDark, count);
-    hanger.frustumCulled = false;
-    group.add(hanger);
-    carrierRigs.push({
-      lift,
-      body,
-      glass,
-      hanger,
-      count,
-      hangerH: aerial ? hh : 0.7,
-    });
-    void bodyOffsetY;
+    carrierRigs.push({ lift, body, glass, count });
   }
 
   addMesh(makeInstanced(new THREE.BoxGeometry(1, 1, 1), mats.steel, towerItems));
-  addMesh(makeInstanced(new THREE.BoxGeometry(4.8, 0.34, 0.36), mats.steelDark, armItems));
-  addMesh(makeInstanced(new THREE.BoxGeometry(5.6, 0.42, 4.6), mats.steelDark, platformItems));
-  addMesh(makeInstanced(new THREE.BoxGeometry(6.0, 0.36, 5.0), mats.whiteInst, roofItems));
-  addMesh(makeInstanced(new THREE.BoxGeometry(0.24, 4.3, 0.24), mats.steelDark, pillarItems));
+  addMesh(makeInstanced(new THREE.BoxGeometry(4.8, 0.34, 0.36), mats.steelDark, armItems, false));
+  addMesh(makeInstanced(new THREE.BoxGeometry(5.6, 0.42, 4.6), mats.steelDark, platformItems, false));
+  addMesh(makeInstanced(new THREE.BoxGeometry(6.0, 0.36, 5.0), mats.whiteInst, roofItems, false));
+  addMesh(makeInstanced(new THREE.BoxGeometry(0.24, 4.3, 0.24), mats.steelDark, pillarItems, false));
 
   const cableGeo = new THREE.BufferGeometry();
   cableGeo.setAttribute('position', new THREE.Float32BufferAttribute(cableVerts, 3));
@@ -451,6 +440,7 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
     colliders.push({ x, z, r: 3.6 * scale, kind: 'structure' });
     if (withSmoke) {
       const mesh = new THREE.Mesh(smokeGeo, mats.smoke.clone());
+      mesh.userData.noMerge = true; // position, échelle et opacité animées
       group.add(mesh);
       const origin = new THREE.Vector3(x + Math.sin(yaw) * 1.85, y + 6.2 * scale, z + Math.cos(yaw) * 1.25);
       smokes.push({ mesh, origin, phase: smokes.length * 0.37 });
@@ -676,6 +666,7 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
     ribbon = new THREE.Mesh(geo, ribbonMat);
     ribbon.renderOrder = 3;
     ribbon.frustumCulled = false;
+    ribbon.userData.noMerge = true; // recréé à chaque changement de piste
     group.add(ribbon);
   };
 
@@ -696,6 +687,7 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
     startPanel.add(post);
   }
   startPanel.visible = false;
+  startPanel.userData.noMerge = true; // panneau dynamique déplacé selon la piste
   group.add(startPanel);
 
   const drawStartPanel = (trail: Trail): void => {
@@ -810,6 +802,7 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
     bladeArm.position.set(0, 0.6, 1.6);
     const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.3, 8), mats.beacon);
     beacon.position.set(0, 2.72, 0.2);
+    beacon.userData.noMerge = true; // clignote (échelle animée) dans update()
     g.add(body, cab, cabRoof, blade, bladeArm, beacon);
     for (const sx of [-0.62, 0.62]) {
       const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), mats.lamp);
@@ -822,6 +815,9 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
         o.receiveShadow = true;
       }
     });
+    // Caisse de la dameuse fusionnée en 1 maillage cuit (+ phare et gyrophare séparés).
+    mergeRigidGroup(g, { name: 'dameuse', coarse: true, castShadow: false, receiveShadow: true });
+    g.userData.noMerge = true; // groupe déplacé sur la piste
     return g;
   };
   groomerTrails.forEach((trail, i) => {
@@ -845,12 +841,13 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
   gpsRing.position.y = 0.5;
   gpsGroup.add(gpsBeam, gpsRing);
   gpsGroup.visible = false;
+  gpsGroup.userData.noMerge = true; // balise basculée / animée
   group.add(gpsGroup);
 
   // ── Mise à jour ─────────────────────────────────────────────────────────────
   let lastNight = -1;
   const updateCarrier = (rig: CarrierRig, time: number): void => {
-    const { lift, body, glass, hanger, count, hangerH } = rig;
+    const { lift, body, glass, count } = rig;
     const yaw = Math.atan2(lift.top.x - lift.base.x, lift.top.z - lift.base.z);
     const nx = Math.cos(yaw);
     const nz = -Math.sin(yaw);
@@ -876,20 +873,9 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
         dummy.updateMatrix();
         glass.setMatrixAt(i, dummy.matrix);
       }
-      if (surface) {
-        dummy.position.set(x, pt.y + 0.68, z);
-        dummy.scale.set(1, 1.32, 1);
-      } else {
-        dummy.position.set(x, bodyY + hangerH * 0.5, z);
-        dummy.scale.set(1, hangerH, 1);
-      }
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      hanger.setMatrixAt(i, dummy.matrix);
     }
     body.instanceMatrix.needsUpdate = true;
     if (glass) glass.instanceMatrix.needsUpdate = true;
-    hanger.instanceMatrix.needsUpdate = true;
   };
 
   const update = (time: number, night: number): void => {
@@ -961,6 +947,13 @@ export function createDomainScene(domain: DomainData, lowPower: boolean): Domain
     gpsGroup.position.set(dest.x, heightAt(dest.x, dest.z) + 0.2, dest.z);
     gpsGroup.visible = true;
   };
+
+  // Fusion de tout le statique (villages, gares, bâtiments, panneaux) : InstancedMesh,
+  // véhicules, dameuses, balise GPS, ruban, panneau dynamique et fumées restent à part.
+  mergeRigidGroup(group, {
+    name: 'domaine',
+    keepColors: new Set<THREE.Material>([mats.glass, mats.cabinGlass]),
+  });
 
   return { group, colliders, update, setCurrentTrail, setGps };
 }
