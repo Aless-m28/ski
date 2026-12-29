@@ -207,6 +207,10 @@ export class Game {
   private lastFrame = 0;
   private disposed = false;
   private soundOn = true;
+  /** Premier toucher / clavier : débloque l'audio (politique d'autoplay mobile). */
+  private readonly unlockAudio = (): void => {
+    if (this.soundOn) void this.audio.start();
+  };
   private lastPrompt = '';
   private inThermal = false;
   private distanceAccum = 0;
@@ -233,6 +237,10 @@ export class Game {
     await nextFrame();
 
     this.loadPrefs();
+    window.addEventListener('pointerdown', this.unlockAudio, { capture: true, passive: true });
+    window.addEventListener('touchstart', this.unlockAudio, { capture: true, passive: true });
+    window.addEventListener('touchend', this.unlockAudio, { capture: true, passive: true });
+    window.addEventListener('keydown', this.unlockAudio, { capture: true });
     this.resolveQuality();
     loader(0.13, 'Allumage de la lumière…');
     this.setupRenderer();
@@ -2600,6 +2608,10 @@ export class Game {
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('visibilitychange', this.onVisibility);
     window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('pointerdown', this.unlockAudio, { capture: true });
+    window.removeEventListener('touchstart', this.unlockAudio, { capture: true });
+    window.removeEventListener('touchend', this.unlockAudio, { capture: true });
+    window.removeEventListener('keydown', this.unlockAudio, { capture: true });
     this.renderer?.dispose();
   }
 }

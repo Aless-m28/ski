@@ -1,9 +1,21 @@
 # ALPINE — Dent de Valmont
 
 Jeu 3D open world dans le navigateur, gratuit et sans installation (PC et mobile).
-Ce dépôt contient le **Lot 7** d'Alpine v2 : ski, snowboard et luge du Lot 2, les 6 disciplines spéciales et les 7 zones du Lot 3, le Lot 4 (lancement direct depuis la carte, records locaux honnêtes, tactile complet, presets graphiques à chaud), les finitions du Lot 5 (parapente à thermiques porteurs et vent lisible, escalade à prises au choix et chutes réelles, coût graphique réduit et résolution adaptative), le Lot 6 (performance : fusion statique et instancing, zones sport paresseuses, LOD arbres/relief, un seul soleil, panneau de debug F3 / `?perf=1`) et le Lot 7 (fin du parapente corrigée, caméra de vol crédible, vérification honnête des 6 activités en réussite et en échec).
+Ce dépôt contient le **Lot 8** d'Alpine v2 : ski, snowboard et luge du Lot 2, les 6 disciplines spéciales et les 7 zones du Lot 3, le Lot 4 (lancement direct depuis la carte, records locaux honnêtes, tactile complet, presets graphiques à chaud), les finitions du Lot 5 (parapente à thermiques porteurs et vent lisible, escalade à prises au choix et chutes réelles, coût graphique réduit et résolution adaptative), le Lot 6 (performance : fusion statique et instancing, zones sport paresseuses, LOD arbres/relief, un seul soleil, panneau de debug F3 / `?perf=1`) le Lot 7 (fin du parapente corrigée, caméra de vol crédible, vérification honnête des 6 activités en réussite et en échec) et le Lot 8 (vraie session tactile au doigt en 390×844 et 844×390, cibles ≥ 44 px, safe-area, carte et menu paysage corrigés, audio débloqué au premier toucher).
 
 **Jouer :** https://aless-m28.github.io/ski/
+
+## Le Lot 8 en bref
+
+- **Session tactile réelle au doigt** (événements `pointerdown` / `touchstart` / `touchmove` / `touchend` uniquement, aucun appel interne ; état lu seulement pour observer) sur le **site déployé** en 390×844 et 844×390 : accueil, joystick (y compris glisser hors de sa zone et multi-touch avec SAUT au second doigt), SAUT, CAMÉRA, SPORT, REPLI, MONTER (Télésiège des Arolles, montée enclenchée), carte (recherche, sélection de zone, téléportation), lancement de l'activité **Anneau de vitesse** (patinage), 2 tours pilotés au doigt au joystick jusqu'à l'écran de fin (25,0 s médaille d'or en 390×844 ; 27,0 s médaille d'or en 844×390), **Retour à l'accueil** au doigt, puis relance. 0 erreur console pendant toute la session.
+- **Son et réglages au doigt** : AudioContext `running` créé au premier toucher (y compris depuis Réglages) ; aucun AudioContext créé tant que le son est coupé ; muet persistant après rechargement (`alpine.valmont.sound`, classe `sound-off`, libellés « Activer le son ») puis réactivation au doigt ; volume musique glissé au doigt 55 → 25 → 55 % et 35 % retrouvé après rechargement ; sensibilité 1,00 → 1,30× ; bascule joystick à droite (joystick déplacé de x 15 à x 249 px) ; tous les réglages sont tactiles, aucun ne demande la souris.
+- **Bugs trouvés et corrigés** :
+  - **Audio non démarré au premier toucher** quand on ouvrait les Réglages (aucun AudioContext) → déblocage au premier `pointerdown` / `touchstart` / `touchend` / `keydown` en capture dans `Game.init()` (retiré dans `dispose()`), et `AudioEngine.start()` ne démarre rien si le son est coupé.
+  - **Menu paysage recouvert** : avec la barre home (safe-b 21 px), le bouton « Commencer la descente », en position absolue, recouvrait « Profil & défis » et « Réglages » et le premier tap ne démarrait pas → bouton et « Commandes » remis dans le flux sous les liens. Le toast paysage recouvrait le bouton MONTER → toast remonté au-dessus de l'invite.
+  - **Cibles trop petites** : HUD 38 px, liens de menu 38–39 px, croix et boutons de pause 30–42 px, curseurs 16 px, boutons de carte 26–40 px, boutons paysage 26–40 px, pastille MONTER 38 px → toutes portées à ≥ 44 px ; `#map-search` à 16 px pour empêcher le zoom iOS au focus.
+  - **Carte portrait** : « Se téléporter » était coupé sous le panneau et demandait un scroll → panneau agrandi et actions collantes ; « Lancer l'activité » et « Se téléporter » sont visibles et tactiles sans scroll. En 320×568 : zoom de la carte en ligne, sélecteur d'activité à 44 px, aucun débordement (document 320×568, aucun contrôle < 44 px).
+  - **Safe-area** : marges `--safe-t/-b/-l/-r` sur les overlays, le HUD, le joystick, les boutons tactiles, le menu et la carte ; la croix de fermeture des panneaux Réglages et Profil reste collante et visible pendant le défilement (elle sortait de l'écran).
+- **Tests et build** : `npx tsc --noEmit` vert, **80 tests Vitest** et `npm run build` verts. Assets du Lot 8 : `index-CglpC2n4.js` 908,32 kB (258,00 kB gzip) et `index-og7AqhN8.css` 76,03 kB (15,41 kB gzip). Captures de la session (hors dépôt) : `shots/lot8-final-*.png`, `shots/lot8-v2-*.png`, `shots/lot8-avant-*.png`.
 
 ## Le Lot 7 en bref
 
@@ -279,9 +291,13 @@ Le build utilise `base: './'` : le site fonctionne aussi bien à la racine qu’
 
 La CI (`.github/workflows/deploy.yml`) lance `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, puis déploie `dist/` sur GitHub Pages à chaque push sur `main`.
 
-## Limites du Lot 7 et suites
+## Limites du Lot 8 et suites
 
 Ce qui reste perfectible ou volontairement simplifié :
+
+- **Tactile** : pas de vrai téléphone (encoche et barre home physiques) dans le navigateur cloud ; la safe-area est vérifiée en simulant les variables CSS (47 / 34 / 21 px) et les viewports 390×844, 844×390 et 320×568. Le multi-touch (joystick + SAUT) et le glisser hors zone sont vérifiés avec de vrais événements tactiles CDP. Non vérifié : iOS Safari réel, haut-parleurs physiques (seul l'état `running` de l'AudioContext est constaté).
+- **Fin de défi en paysage** : la carte de fin (538 px de contenu pour 376 px visibles) demande un scroll au doigt pour atteindre « Continuer en libre » et « Retour à l'accueil » ; le scroll tactile fonctionne et le retour au menu a été fait ainsi. En portrait, toute la carte tient dans l'écran (749 px sur 844).
+- **Simulation dans le navigateur cloud** : WebGL logiciel sans GPU, donc le patinage avance à environ 0,45× temps réel (25 s de jeu en ~57 s réelles) ; les i/s ne sont pas représentatifs d'un GPU réel.
 
 - **Classement** : uniquement des records locaux (un seul joueur, « Vous »). Pas de classement en ligne ni de sauvegarde serveur.
 - **Vol** : wingsuit et parapente restent simplifiés (pas de collision avec les arbres, les falaises ou les câbles en vol, pas de gestion de voile détaillée cellule par cellule) ; les thermiques et le vent sont des champs locaux déterministes (pas de météo dynamique à grande échelle).

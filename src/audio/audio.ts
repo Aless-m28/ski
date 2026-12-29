@@ -150,6 +150,8 @@ export class AudioEngine {
   private rumbleGain: GainNode | null = null;
 
   async start(): Promise<void> {
+    // Son coupé : inutile d'ouvrir un contexte audio (économie de batterie).
+    if (!this.enabled) return;
     if (this.ctx) {
       if (this.ctx.state === 'suspended') await this.resume();
       return;

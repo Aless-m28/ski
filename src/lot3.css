@@ -1227,3 +1227,277 @@ body.joystick-right .touch-buttons { align-items: end; }
 @media (max-width: 480px) {
   .perf-panel { right: 6px; top: 42%; min-width: 148px; font-size: 10px; padding: 6px 8px; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   LOT 8 — Tactile réel : cibles ≥ 44 px, safe-area, carte et paysage
+   ══════════════════════════════════════════════════════════════════════════ */
+
+@media (max-width: 900px), (hover: none) and (pointer: coarse) {
+  /* Tous les boutons, champs et curseurs manipulables au doigt font ≥ 44 px. */
+  button:not(.hud-chip-btn),
+  .btn,
+  .map-zoom-btn,
+  .layer-chip,
+  .map-result {
+    min-height: 44px;
+  }
+  .icon-btn,
+  .map-zoom-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .touch-small {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .touch-pill {
+    height: 44px;
+    min-height: 44px;
+    touch-action: none;
+  }
+  /* Puce de discipline : le visuel reste compact, la zone de touche fait 44 px. */
+  .hud-chip-btn {
+    position: relative;
+    touch-action: manipulation;
+  }
+  .hud-chip-btn::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+  input[type='range'],
+  select {
+    min-height: 44px;
+  }
+  .range-row input[type='range'] {
+    height: 44px;
+    margin: 0;
+  }
+  .range-row {
+    gap: 2px 12px;
+  }
+  .map-info-actions .btn,
+  .map-info-actions .map-launch-btn {
+    min-height: 44px !important;
+  }
+  .map-activity-pick select {
+    min-height: 44px;
+  }
+  #map-search {
+    min-height: 44px;
+    font-size: 16px; /* évite le zoom automatique iOS au focus */
+  }
+  .map-results {
+    top: 48px;
+  }
+  /* Carte : les actions du panneau d'infos restent visibles sans scroll caché. */
+  .map-side {
+    max-height: 38dvh;
+    overflow-y: auto;
+  }
+  .map-info-actions {
+    position: sticky;
+    bottom: -9px;
+    z-index: 2;
+    margin: 8px -11px -9px;
+    padding: 8px 11px 9px;
+    background: linear-gradient(180deg, rgba(9, 24, 40, 0) 0%, rgba(9, 24, 40, 0.96) 22%);
+    border-radius: 0 0 13px 13px;
+  }
+  .map-canvas-wrap {
+    min-height: 180px;
+  }
+}
+
+@media (max-width: 360px) and (orientation: portrait) {
+  .map-canvas-wrap {
+    min-height: 140px;
+  }
+  .map-side {
+    max-height: 34dvh;
+  }
+}
+
+/* 320 px : les boutons de zoom passent en ligne pour tenir dans le canevas. */
+@media (max-width: 380px) and (orientation: portrait) {
+  .map-zoom {
+    flex-direction: row;
+    right: 8px;
+    bottom: 8px;
+    gap: 6px;
+  }
+  .map-zoom-btn {
+    width: 44px;
+    height: 44px;
+    font-size: 18px;
+  }
+  .map-zoom-info {
+    max-width: calc(100% - 162px);
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  button:not(.hud-chip-btn),
+  .btn,
+  .icon-btn,
+  .map-zoom-btn,
+  .layer-chip,
+  .touch-small {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* Menu paysage : le bouton Commencer reste dans le flux, sous les liens
+     (avec la barre home, il recouvrait « Profil & défis » et « Réglages »). */
+  .menu-hero {
+    margin: auto 0;
+    padding: 2px 0;
+  }
+  .hero-title {
+    font-size: clamp(2.4rem, 9vh, 3.6rem);
+    margin: 4px 0 6px;
+  }
+  .hero-cta {
+    position: static;
+    margin-top: 8px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .hero-cta .btn-xl {
+    width: auto;
+    height: 44px;
+    padding: 0 16px;
+    font-size: 13px;
+  }
+  .hero-cta .btn-primary,
+  .hero-cta .btn-glass {
+    order: 0;
+  }
+  .hero-cta .btn-glass {
+    height: 44px;
+    font-size: 12px;
+    background: rgba(9, 25, 42, 0.56);
+  }
+  .hero-links {
+    margin-top: 8px;
+    gap: 6px;
+  }
+  .hero-link {
+    height: 44px;
+    padding: 0 12px;
+    font-size: 10px;
+  }
+  .touch-pill {
+    height: 44px;
+    min-height: 44px;
+    bottom: calc(108px + var(--safe-b));
+  }
+  .map-zoom {
+    right: 8px;
+    bottom: 8px;
+    gap: 6px;
+  }
+  .map-zoom-btn {
+    width: 44px;
+    height: 44px;
+    font-size: 18px;
+  }
+  .map-results {
+    top: 47px;
+    max-height: 230px;
+  }
+  .layer-chip {
+    height: 44px;
+    padding: 0 10px;
+    font-size: 10px;
+  }
+  #map-search {
+    height: 44px;
+    font-size: 16px;
+  }
+  .map-side {
+    max-height: none;
+    overflow: hidden;
+    gap: 5px;
+  }
+  .map-info {
+    padding: 7px 9px;
+    overflow-y: auto;
+  }
+  .map-info-actions {
+    position: sticky;
+    bottom: -7px;
+    margin: 6px -9px -7px;
+    padding: 6px 9px 7px;
+    background: linear-gradient(180deg, rgba(9, 24, 40, 0) 0%, rgba(9, 24, 40, 0.96) 25%);
+    border-radius: 0 0 9px 9px;
+  }
+  .map-info-actions .btn {
+    height: 44px;
+    font-size: 10.5px;
+  }
+  .map-activity-pick select {
+    min-height: 44px;
+  }
+  /* Toast au-dessus de l'invite et du bouton MONTER (plus de chevauchement). */
+  .toast {
+    top: calc(118px + var(--safe-t));
+    max-width: 60vw;
+    padding: 8px 14px;
+    font-size: 11.5px;
+  }
+  .panel-card {
+    padding-top: 14px;
+    padding-bottom: 12px;
+  }
+}
+
+/* Encoche, barre d'état et barre du navigateur : les surfaces plein écran
+   laissent la place aux safe-area (portrait et paysage). */
+.overlay {
+  padding-top: calc(18px + var(--safe-t));
+  padding-right: calc(18px + var(--safe-r));
+  padding-bottom: calc(18px + var(--safe-b));
+  padding-left: calc(18px + var(--safe-l));
+}
+.pause-card,
+.finish-card,
+.panel-card {
+  max-height: calc(100dvh - 24px - var(--safe-t) - var(--safe-b));
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .overlay {
+    padding-top: calc(6px + var(--safe-t));
+    padding-right: calc(10px + var(--safe-r));
+    padding-bottom: calc(6px + var(--safe-b));
+    padding-left: calc(10px + var(--safe-l));
+  }
+  .pause-card,
+  .finish-card,
+  .panel-card {
+    max-height: calc(100dvh - 12px - var(--safe-t) - var(--safe-b));
+  }
+}
+.finish-menu-link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+}
+
+/* Panneaux défilants (Réglages, Profil) : la croix de fermeture reste
+   visible et tactile pendant le défilement au doigt. */
+.panel-card > .sheet-close {
+  position: sticky;
+  top: 6px;
+  right: auto;
+  display: flex;
+  margin: 0 0 -44px auto;
+  z-index: 6;
+}
