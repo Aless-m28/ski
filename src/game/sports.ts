@@ -410,7 +410,10 @@ function airStep(st: SportState, zone: SportZone, input: SportInput, dt: number,
     const brakeIn = brake > 0.15 ? brake : 0;
     const spiral = Math.abs(steer) > 0.55 && brakeIn > 0.35 && groundAlt > 8;
     const speedH = clamp(12.4 + 2.0 * speedBar - 3.6 * brakeIn, 7.5, 15.5);
-    const sinkBase = 1.55 + 0.85 * speedBar + 1.5 * brakeIn + Math.abs(steer) * 0.35 + (spiral ? 2.6 : 0);
+    let sinkBase = 1.55 + 0.85 * speedBar + 1.5 * brakeIn + Math.abs(steer) * 0.35 + (spiral ? 2.6 : 0);
+    // Effet de sol : à moins de 16 m, tirer le frein transforme la descente en arrondi.
+    const flare = brakeIn * clamp(1 - groundAlt / 16, 0, 1);
+    sinkBase = Math.max(0.9, sinkBase - 1.2 * flare);
 
     let lift = 0;
     let thermal = 0;
@@ -507,7 +510,9 @@ function airStep(st: SportState, zone: SportZone, input: SportInput, dt: number,
     const impact = -st.vy;
     const speed = Math.hypot(st.vx, st.vz);
     const accuracy = land ? clamp(1 - dLand / land.r, 0, 1) : 0;
-    const hard = wingsuit ? impact > 15.5 || speed > 28 : impact > 5.2 || speed > 13.4;
+    // Parapente : la ressource au frein ramène le taux de chute autour de 2,5 m/s ;
+    // on tolère aussi une pose en spirale freinée dans la cible (impact ~6 m/s).
+    const hard = wingsuit ? impact > 15.5 || speed > 28 : impact > 6.6 || speed > 16.0;
     const ok = !!land && dLand <= land.r && !hard;
     st.landAccuracy = ok ? accuracy : 0;
     st.vy = 0;

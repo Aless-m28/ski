@@ -156,10 +156,83 @@ describe('Disciplines spéciales', () => {
   });
 
   it('parapente : anneaux, thermiques et atterrissage', () => {
+    const zone = ZONE_BY_ID['parapente-belvedere'];
     const st = simParaglider();
     expect(st.status).toBe('landed');
     expect(st.nextCheckpoint).toBe(ZONE_BY_ID['parapente-belvedere'].rings!.length);
     expect(st.landAccuracy).toBeGreaterThan(0.45);
+
+    // Cas réel : les 5 anneaux passés, arrivée en spirale freinée (vy ~-5,9 m/s) puis finale
+    // au frein sur la cible. Avant le correctif, l'impact ~5,4 m/s dépassait la tolérance 5,2.
+    const late = createSportState('paraglider', zone);
+    late.status = 'active';
+    late.nextCheckpoint = zone.rings!.length;
+    const land = zone.landing!;
+    late.x = land.x + 12.2;
+    late.z = land.z + 11.9;
+    late.y = land.y + 33;
+    late.yaw = 0;
+    late.vx = 0;
+    late.vz = 7;
+    late.vy = -5.9;
+    let lateLanded = false;
+    for (let i = 0; i < 60 * 40 && !lateLanded && late.status === 'active'; i++) {
+      const dx = land.x - late.x;
+      const dz = land.z - late.z;
+      const dist = Math.hypot(dx, dz);
+      const alt = late.y - (land.y + 0.6);
+      const rx = late.x - land.x;
+      const rz = late.z - land.z;
+      const rr = Math.hypot(rx, rz) || 1;
+      const orbitR = land.r * 0.24;
+      let steer = 0;
+      let brake = 0;
+      let forward = 0;
+      if (alt > 5) {
+        if (dist > land.r * 0.7) {
+          const tx = land.x + (rx / rr) * orbitR;
+          const tz = land.z + (rz / rr) * orbitR;
+          steer = clamp(norm(Math.atan2(tx - late.x, tz - late.z) - late.yaw) * 2.6, -1, 1);
+          forward = 1;
+        } else {
+          const phi = Math.atan2(rx, rz) + 1.15;
+          const tx = land.x + Math.sin(phi) * orbitR;
+          const tz = land.z + Math.cos(phi) * orbitR;
+          steer = clamp(norm(Math.atan2(tx - late.x, tz - late.z) - late.yaw) * 3, -1, 1);
+          if (Math.abs(steer) < 0.66) steer = (steer >= 0 ? 1 : -1) * 0.66;
+          brake = 1;
+        }
+      } else {
+        const wind = zone.wind;
+        const aimX = land.x - ((wind?.x ?? 0) * Math.min(dist, 30)) / 8.6;
+        const aimZ = land.z - ((wind?.z ?? 0) * Math.min(dist, 30)) / 8.6;
+        steer = clamp(norm(Math.atan2(aimX - late.x, aimZ - late.z) - late.yaw) * 2.8, -1, 1);
+        brake = 1;
+      }
+      const evs = stepSport(late, zone, { steer, forward, brake, jump: false }, DT);
+      if (evs.some((e) => e.type === 'land' && e.ok)) lateLanded = true;
+    }
+    expect(late.status).toBe('landed');
+    expect(lateLanded).toBe(true);
+    expect(late.landAccuracy).toBeGreaterThan(0.45);
+
+    // Hors de la cible, un contact au sol reste un échec.
+    const outside = createSportState('paraglider', zone);
+    outside.status = 'active';
+    outside.x = zone.landing!.x + 60;
+    outside.z = zone.landing!.z;
+    outside.y = zone.landing!.y + 14;
+    outside.yaw = 0;
+    outside.vx = 0;
+    outside.vz = 8;
+    outside.vy = -4;
+    let outsideCrashed = false;
+    for (let i = 0; i < 60 * 20 && !outsideCrashed; i++) {
+      const evs = stepSport(outside, zone, { steer: 0, forward: 0, brake: 0, jump: false }, DT);
+      if (evs.some((e) => e.type === 'crash')) outsideCrashed = true;
+    }
+    expect(outsideCrashed).toBe(true);
+    expect(outside.status).toBe('crashed');
   });
 
   it('parapente : un thermique porte vraiment et le vent dérive le vol', () => {

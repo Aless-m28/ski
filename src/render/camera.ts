@@ -4,6 +4,14 @@ import { clamp, heightAt, smoothstep } from '../game/terrain';
 import type { SkierState } from '../game/physics';
 import type { SpecialKind } from '../game/sports';
 
+/** Retour de vol transmis à la caméra pour le parapente (virage, thermique, vent). */
+export interface FlightFeel {
+  steer: number;
+  thermal: number;
+  vy: number;
+  wind: number;
+}
+
 export interface CameraMode {
   name: string;
   short: string;
@@ -77,6 +85,7 @@ export class CameraRig {
   private context: CameraContext = 'menu';
   private modeIndex = 0;
   private sport: SpecialKind | null = null;
+  private rollVis = 0;
   private yawVis = 0;
   private posYVis = 0;
   private fovVis = 52;
@@ -171,10 +180,11 @@ export class CameraRig {
     this.shake = Math.min(1.1, Math.max(this.shake, amount));
   }
 
-  update(dt: number, state: SkierState): void {
+  update(dt: number, state: SkierState, feel?: FlightFeel): void {
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     this.time += safeDt;
     let desiredFov = 52;
+    const paraglide = this.sport === 'paraglider' && this.context === 'play' && !!feel;
 
     if (this.context === 'menu') {
       this.computeMenuDesired(state);
@@ -188,6 +198,8 @@ export class CameraRig {
       pos.y = this.posYVis;
       const minY = heightAt(pos.x, pos.z) + 1.85;
       if (pos.y < minY) pos.y = minY;
+      // En parapente, l'air monte ou descend : le champ de vision suit le variomètre.
+      if (paraglide && feel) desiredFov += clamp(feel.vy, -2.5, 4.5) * 0.5;
     }
 
     if (this.blend < 1) {
@@ -210,10 +222,26 @@ export class CameraRig {
       this.shake = 0;
     }
 
+    // Parapente : inclinaison dans le virage, pompage dans le thermique et rafales de vent.
+    if (paraglide && feel) {
+      const thermo = clamp(feel.thermal, 0, 1);
+      const windN = clamp(feel.wind / 3, 0, 1.6);
+      const rollTarget = clamp(
+        feel.steer * 0.2 + Math.sin(this.time * 2.3) * 0.035 * thermo + Math.sin(this.time * 1.15 + 0.6) * 0.014 * windN,
+        -0.34,
+        0.34,
+      );
+      this.rollVis = damp(this.rollVis, rollTarget, 4.2, safeDt);
+      p.y += Math.sin(this.time * 3.0) * 0.1 * thermo + Math.sin(this.time * 5.2) * 0.035 * windN;
+    } else {
+      this.rollVis = damp(this.rollVis, 0, 6, safeDt);
+    }
+
     this.currentPos.copy(p);
     this.currentTarget.copy(t);
     this.camera.position.copy(p);
     this.camera.lookAt(t);
+    if (Math.abs(this.rollVis) > 0.0005) this.camera.rotateZ(this.rollVis);
 
     const fovTarget = this.blend < 1 ? this.fromFov + (desiredFov - this.fromFov) * ease : desiredFov;
     this.fovVis = damp(this.fovVis, fovTarget, 5, safeDt);

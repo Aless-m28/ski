@@ -891,7 +891,13 @@ export class Game {
     this.rig.update(dt, this.state, { steer });
     if (sp.kind === 'snowmobile') this.powder.emitSpray(this.state, steer, brake, dt);
     this.powder.update(dt);
-    this.cameraRig.update(dt, this.state);
+    this.cameraRig.update(
+      dt,
+      this.state,
+      sp.kind === 'paraglider'
+        ? { steer, thermal: sp.thermal, vy: sp.vy, wind: Math.hypot(sp.windX, sp.windZ) }
+        : undefined,
+    );
     this.updateHud();
     this.updatePrompt();
     this.syncAudioScene();
