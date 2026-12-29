@@ -1,9 +1,47 @@
 # ALPINE — Dent de Valmont
 
 Jeu 3D open world dans le navigateur, gratuit et sans installation (PC et mobile).
-Ce dépôt contient le **Lot 5** d'Alpine v2 : ski, snowboard et luge du Lot 2, les 6 disciplines spéciales et les 7 zones du Lot 3, le Lot 4 (lancement direct depuis la carte, records locaux honnêtes, tactile complet, presets graphiques à chaud) et les finitions du Lot 5 (parapente à thermiques porteurs et vent lisible, escalade à prises au choix et chutes réelles, coût graphique réduit et résolution adaptative).
+Ce dépôt contient le **Lot 6** d'Alpine v2 : ski, snowboard et luge du Lot 2, les 6 disciplines spéciales et les 7 zones du Lot 3, le Lot 4 (lancement direct depuis la carte, records locaux honnêtes, tactile complet, presets graphiques à chaud), les finitions du Lot 5 (parapente à thermiques porteurs et vent lisible, escalade à prises au choix et chutes réelles, coût graphique réduit et résolution adaptative) et le Lot 6 (performance : fusion statique et instancing, zones sport paresseuses, LOD arbres/relief, un seul soleil, panneau de debug F3 / `?perf=1`).
 
 **Jouer :** https://aless-m28.github.io/ski/
+
+## Le Lot 6 en bref
+
+- **Appels de dessin divisés par ~8** : fusion statique par matériau (`src/render/optimize.ts` : `BufferGeometryUtils.mergeGeometries` + couleurs de sommets), instancing (`InstancedMesh`) pour les sapins et rochers (2 niveaux de détail), le balisage, les filets, les portiques, les gares et pylônes, les cabines et véhicules de remontée, les dameuses, les drapeaux, les prises et les modules du snowpark. Le skieur est fusionné par groupes rigides ; ses 12 matériaux recolorés à l'exécution restent séparés pour que les cosmétiques fonctionnent. Les ombres portées sont limitées aux gros volumes ; sur téléphone (largeur < 600 px), seuls le skieur et les arbres projettent une ombre.
+
+  | Mesure déployée (navigateur cloud, WebGL logiciel) | Avant (Lot 5) | Après (Lot 6) |
+  | --- | --- | --- |
+  | 1792×850, preset élevé, menu | 1 667 appels / 584 k triangles | **193 appels / 267 k triangles** |
+  | 1792×850, preset élevé, 7 zones actives | — | **152 à 208 appels / 211 à 275 k triangles** |
+  | 1792×850, preset bas, menu / 3 activités | 1 735 appels / 399 k triangles (1280×720, menu) | **151 / 162 k** · **151 à 169 / 140 à 141 k** |
+  | 390×844, preset bas, menu / 7 zones | — | **141 / 160 k** · **104 à 159 / 137 à 165 k** |
+  | 390×844, presets moyen et élevé, menu / 3 activités | — | **168 / 242 k** · **157 à 193 / 189 à 195 k** |
+
+  Tous les presets et toutes les zones mesurées restent sous les cibles : moins de 300 appels en 1792×850, moins de 200 en 390×844. Les tailles mesurées sont celles du build Lot 6 : `index-D_iKiBtR.js` 907,05 kB (257,68 kB gzip) et `index-Cjxwrck-.css` 72,42 kB (14,76 kB gzip).
+- **Chargement paresseux et LOD** : chaque zone sport a un constructeur enregistré et ne construit sa géométrie qu'à l'approche (190 m en élevé/moyen, 145 m en bas), à la téléportation par la carte ou au lancement d'une activité ; elle n'est dessinée qu'à 225 m (175 m en bas). `builtCount()` est affiché dans le panneau (1 zone au menu, 2 à 6 après les activités mesurées, soit uniquement les zones visitées). Les arbres ont 2 niveaux de détail par variante (près à haute résolution < 110 m / 75 m, loin simplifié < 430 m / 300 m, puis masqués) ; les rochers disparaissent au-delà de 360 m / 260 m ; le relief est découpé en 4 morceaux (grille 2×2) qui basculent entre maillage haute et basse résolution selon la distance (170 m / 130 m) ; les chaînes lointaines sont fusionnées en un seul maillage. Les sphères englobantes sont recalculées après fusion pour que le frustum culling de Three.js travaille.
+- **Matériaux et lumières** : un seul soleil directionnel + une lumière hémisphérique, aucune lumière ponctuelle ; ombres PCF désactivées en bas, 1024 en moyen, 1536 en élevé (portée 74 / 86 m). Les panneaux `MeshBasic`, les véhicules, les drapeaux et les poteaux ne projettent plus d'ombre ; sur téléphone les bâtiments et remontées gardent leur modelé par le soleil et l'hémisphérique sans passe d'ombre. Vérifié en captures : aucun objet noir ou plat, les zones fusionnées gardent leurs couleurs et leurs volumes.
+- **Panneau de debug** : touche `F3` (bascule) ou paramètre `?perf=1` (sans `?debug=1`). Il affiche en direct images/s, temps d'image (ms), appels de dessin, triangles, mémoire géométrie, mémoire textures, résolution interne, preset et nombre de zones sport construites.
+- **Démarrage à froid** (contexte navigateur vierge, cache vide, navigateur cloud logiciel) :
+
+  | Format / preset | Jusqu'au menu (mur) | Construction du monde (`boot.menu`) | 1re image |
+  | --- | --- | --- | --- |
+  | 390×844 bas | 2,64 s | 2,36 s | 1,38 s |
+  | 390×844 moyen | 3,22 s | 3,02 s | 1,47 s |
+  | 390×844 élevé | 3,26 s | 3,10 s | 1,48 s |
+  | 1792×850 bas | 3,15 s | 2,99 s | 1,49 s |
+  | 1792×850 moyen | 4,46 s | 4,25 s | 1,65 s |
+  | 1792×850 élevé | 4,90 s | 4,73 s | 1,97 s |
+
+  Détail de `boot.menu` en 390×844 bas : moteur 0,18 s, relief 0,38 s, végétation 0,41 s, domaine Valmont 0,54 s, domaine 0,63 s, skieur 0,73 s, 1re image 1,38 s, menu 2,36 s (repères cumulés). En 1792×850 élevé : relief 0,63 s, domaine complet 0,91 s, skieur 1,01 s, 1re image 1,97 s, menu 4,73 s. Le détail des étapes est dans `bootTimings` (exposé avec `?debug=1`).
+- **Images par seconde réelles (navigateur cloud, WebGL logiciel sans GPU)** : 4 s de `requestAnimationFrame` en jeu, panneau F3 cohérent :
+
+  | Format | Bas | Moyen | Élevé |
+  | --- | --- | --- | --- |
+  | 1792×850 | 2,48 i/s | 1,22 i/s | 1,03 i/s |
+  | 390×844 | 9,37 i/s | 4,63 i/s | 4,10 i/s |
+
+  Comme au Lot 5, ce navigateur cloud rend en WebGL logiciel (aucun GPU) : ces chiffres ne sont pas ceux d'un téléphone ou d'un PC réel, et aucune mesure à 60 i/s sur GPU réel n'a pu être faite dans ce chat. La résolution adaptative abaisse encore l'échelle interne si moins de 48 i/s (visible par exemple en 390×844 bas : 249×540 en jeu).
+- **Non-régression vérifiée sur le site déployé** : 9 disciplines, 7 zones (calque « Zones 7 », recherche et téléportation : 7 zones trouvées ; la téléportation vers le Belvédère construit la 2e zone), 21 activités (9 groupes, 21 boutons), carte (calques 260 pistes / 13 remontées / 7 stations et sommets / 7 zones), tactile en 390×844 (joystick fait avancer le skieur à 6,7 km/h, SAUT déclenche un vol de 0,44 s, CAMÉRA et SPORT changent d'état, REPLI relance), et 5 activités rejouées jusqu'à l'écran de fin : VTT 37,7 s (or), alpinisme 29,3 s (or), patinage 24,9 s (2 tours), motoneige 47,7 s (2 tours), parapente (5/5 anneaux puis chute à l'atterrissage, échec affiché). 0 erreur console.
 
 ## Le Lot 5 en bref
 
@@ -138,7 +176,7 @@ Le jeu détecte les appareils mobiles / tactiles et choisit un preset adapté. P
 - `?quality=medium` : qualité intermédiaire.
 - `?quality=low` : qualité allégée pour les téléphones modestes (résolution réduite, relief et végétation simplifiés, sans MSAA ni post-traitement lourd).
 
-Le paramètre d’URL est prioritaire sur le réglage enregistré et reste actif pendant la session. Changer de preset dans les réglages s'applique immédiatement : résolution interne (échelle 0,80 / 0,90 / 1,00, plafonds dpr 1 / 1,25 / 1,5), ombres (PCF, 1024 ou 1536, distance 74/86), relief (maillage reconstruit), post-traitement (bloom 0 / 0,11 / 0,20, vignette, grain), météo et densité de végétation (520 / 820 arbres). Aucun MSAA HalfFloat : en jeu, la résolution s'adapte automatiquement pour viser 60 i/s. Pour tester le site déployé, `?debug=1` expose `window.__alpine.game` (sans effet pour un joueur).
+Le paramètre d’URL est prioritaire sur le réglage enregistré et reste actif pendant la session. Changer de preset dans les réglages s'applique immédiatement : résolution interne (échelle 0,80 / 0,90 / 1,00, plafonds dpr 1 / 1,25 / 1,5), ombres (PCF, 1024 ou 1536, distance 74/86), relief (maillage reconstruit), post-traitement (bloom 0 / 0,11 / 0,20, vignette, grain), météo et densité de végétation (520 / 820 arbres). Aucun MSAA HalfFloat : en jeu, la résolution s'adapte automatiquement pour viser 60 i/s. Le panneau de performance s'ouvre avec `F3` ou `?perf=1` ; sur un écran étroit (< 600 px), seuls le skieur et les arbres projettent une ombre. Pour tester le site déployé, `?debug=1` expose `window.__alpine.game` (sans effet pour un joueur).
 
 ## Stack
 
@@ -155,7 +193,7 @@ src/
   style.css               Interface du Lot 1
   lot2.css                Styles du Lot 2 (carte, panneaux, HUD enrichi, mobile paysage)
   map.css                 Styles de la carte réécrite (cadre plein, zoom, calque Zones)
-  lot3.css                Styles des Lots 3, 4 et 5 (défis, fin de défi, profil, carte, tactile, chip vent, responsive 320 px)
+  lot3.css                Styles des Lots 3, 4, 5 et 6 (défis, fin de défi, profil, carte, tactile, chip vent, panneau perf, responsive 320 px)
   game/
     terrain.ts            Relief et piste signature Combe du Chamois (fonctions pures)
     domain.ts             Domaine complet : 260 pistes, 13 remontées, 3 stations, 4 sommets
@@ -176,10 +214,11 @@ src/
     textures.ts           Textures procédurales (neige, environnement PBR)
     sky.ts                Ciel atmosphérique, soleil, lune, cycle jour/nuit
     weatherFx.ts          Particules de neige, vent, brouillard, éclairs de tempête
-    terrainMesh.ts        Maillage du massif jouable + chaînes lointaines
-    vegetation.ts         Sapins et rochers instanciés (densité selon le preset)
+    terrainMesh.ts        Relief en 4 morceaux haute/basse résolution (LOD) + chaînes lointaines fusionnées
+    vegetation.ts         Sapins et rochers instanciés, 2 niveaux de détail, disparition au loin
+    optimize.ts           Fusion statique par matériau (mergeGeometries + couleurs de sommets)
     domainScene.ts        Pistes, balisage, filets, panneaux, gares, villages, refuges, damageuses
-    sportZones.ts         Rendu des 7 zones : passerelles, anneaux, thermiques, cibles, portiques, lac, paroi, snowpark
+    sportZones.ts         Rendu des 7 zones, construites à la demande : passerelles, anneaux, thermiques, cibles, portiques, lac, paroi, snowpark
     resort.ts             Éléments du Lot 1
     skierRig.ts           Skieur, snowboard, luge + wingsuit, voile, motoneige, VTT, patins, alpinisme
     powder.ts             Gerbes de poudreuse (particules)
@@ -187,6 +226,7 @@ src/
     postfx.ts             Bloom, étalonnage, vignette, grain
   audio/audio.ts          Moteur audio procédural : musiques/ambiances par zone, glisse par surface, mixage
   ui/
+    perfPanel.ts          Panneau de diagnostic (F3 ou ?perf=1) : i/s, ms, appels, triangles, mémoires, zones
     ui.ts                 Liaison DOM, HUD, bandeau d'activité, profils, fin de défi, réglages
     map.ts                Carte interactive : cadre plein, LOD, libellés anti-collision, calque Zones
 tests/                    Tests Vitest (physique, sports, terrain, entrées, HUD, domaine, météo, progression, disciplines, activités)
@@ -232,7 +272,7 @@ Le build utilise `base: './'` : le site fonctionne aussi bien à la racine qu’
 
 La CI (`.github/workflows/deploy.yml`) lance `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, puis déploie `dist/` sur GitHub Pages à chaque push sur `main`.
 
-## Limites du Lot 5 et suites
+## Limites du Lot 6 et suites
 
 Ce qui reste perfectible ou volontairement simplifié :
 
@@ -241,5 +281,5 @@ Ce qui reste perfectible ou volontairement simplifié :
 - **Escalade** : deux prises par rangée sur une paroi équipée (pas de grimpe libre sur toute la falaise, pas de corde physique ni de relais à assurer) ; la chute est amortie par la corde ou va au sol.
 - **Snowpark** : les rails et modules VTT restent des checkpoints ; le snowpark se joue en snowboard (le ski alpin y bénéficie aussi du relief et du décollage). Les 360° se font sur les gros kickers ou avec un saut manuel lancé.
 - **Décor** : les zones sport sont procédurales et stylisées (pas de modèles sculptés) ; les captures `docs/` datent encore du Lot 3.
-- **Performance** : les presets moyen et élevé visent 60 i/s sur un PC correct avec GPU, aidés par la résolution adaptative. Les mesures faites dans le navigateur cloud (rendu logiciel, environ 0,5–0,8 i/s en 1792×850) ne sont pas représentatives d'un PC de joueur : aucun chiffre 60 i/s sur GPU réel n'a pu être vérifié dans ce chat. Le coût scène reste élevé en appels de dessin (~1 500 par image, zones sport comprises).
+- **Performance** : les presets moyen et élevé visent 60 i/s sur un téléphone ou un PC correct avec GPU, aidés par la résolution adaptative. Les mesures faites dans le navigateur cloud (WebGL logiciel sans GPU) donnent 2,48 / 1,22 / 1,03 i/s en 1792×850 et 9,37 / 4,63 / 4,10 i/s en 390×844 (bas / moyen / élevé) : aucun chiffre à 60 i/s sur GPU réel n'a pu être vérifié dans ce chat. Les zones sport restent en mémoire après leur première visite (pas de déchargement), et le chargement paresseux se déclenche à 190 m (145 m en bas).
 - **Carte** : au dézoom, 52 pistes majeures sont tracées ; les 260 apparaissent en zoom rapproché. Les libellés en collision sont masqués plutôt qu'empilés.
